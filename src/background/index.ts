@@ -11,10 +11,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     const windowId = sender.tab?.windowId;
     if (tabId && chrome.sidePanel?.open) {
-      // Store pending figure focus request if user clicked "AI 精讲此图" on a specific figure in the journal page
       if (message.figureId) {
         chrome.storage.session
           ?.set({ pendingFocusFigureId: message.figureId, pendingFocusTimestamp: Date.now() })
+          .catch(() => {});
+      }
+      if (message.targetTab) {
+        chrome.storage.session
+          ?.set({ pendingTargetTab: message.targetTab, pendingFocusTimestamp: Date.now() })
           .catch(() => {});
       }
       chrome.sidePanel
@@ -25,6 +29,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               chrome.runtime.sendMessage({
                 type: 'FOCUS_FIGURE_IN_PANEL',
                 figureId: message.figureId,
+                tabId,
+              }).catch(() => {});
+            }, 350);
+          }
+          if (message.targetTab) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: 'SWITCH_TAB_IN_PANEL',
+                targetTab: message.targetTab,
                 tabId,
               }).catch(() => {});
             }, 350);

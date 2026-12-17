@@ -97,4 +97,103 @@ if (cellPaper.figures[0]?.referencingParagraphIds.length !== 1) {
   throw new Error('Cell Press figure cross-reference linking failed');
 }
 
-console.log('\nALL PARSER TESTS PASSED!');
+// Bundle locator.ts and voice.ts for v0.2 unit testing
+const locatorBuilt = await esbuild.build({
+  entryPoints: ['src/lib/locator.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  target: ['node22'],
+});
+const locatorMod = await import(
+  'data:text/javascript;base64,' + Buffer.from(locatorBuilt.outputFiles[0].text).toString('base64')
+);
+
+const voiceBuilt = await esbuild.build({
+  entryPoints: ['src/lib/voice.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  target: ['node22'],
+});
+const voiceMod = await import(
+  'data:text/javascript;base64,' + Buffer.from(voiceBuilt.outputFiles[0].text).toString('base64')
+);
+
+const { parseLocateHeader, retrieveRelevantParagraphsForQuestion } = locatorMod;
+const { cleanTextForSpeech } = voiceMod;
+
+console.log('\n=== v0.2 Locator & Streaming Header Tests ===');
+
+// Test 1: Streaming partial locate tag suppression
+const partial1 = parseLocateHeader('[[LOCATE: paragraphs=pm-p-11', cellPaper);
+if (partial1.headerReady !== false || partial1.displayMarkdown !== '') {
+  throw new Error('Expected partial LOCATE header to wait before rendering');
+}
+
+// Test 2: Full locate tag normalization (P1 -> pm-p-1, Figure 1 -> fig1)
+const fullRes = parseLocateHeader(
+  '[[LOCATE: paragraphs=P2, pm-p-1 | figures=Figure 1 | open_figure=Fig. 1]]\n你看左边我刚高亮的 Results 第 2 段...',
+  cellPaper
+);
+if (!fullRes.headerReady || !fullRes.hasLocateTag) {
+  throw new Error('Expected complete LOCATE header to parse');
+}
+if (!fullRes.paragraphIds.includes('pm-p-2') || !fullRes.paragraphIds.includes('pm-p-1')) {
+  throw new Error(`Paragraph normalization failed: ${JSON.stringify(fullRes.paragraphIds)}`);
+}
+if (!fullRes.figureIds.includes('fig1') || fullRes.openFigureId !== 'fig1') {
+  throw new Error(`Figure normalization failed: ${JSON.stringify(fullRes)}`);
+}
+if (!fullRes.displayMarkdown.startsWith('你看左边')) {
+  throw new Error(`Expected LOCATE line to be stripped, got: ${fullRes.displayMarkdown}`);
+}
+
+// Test 3: Plain non-locate response passes straight through
+const plainRes = parseLocateHeader('这是普通回答，不带定位头。', cellPaper);
+if (!plainRes.headerReady || plainRes.hasLocateTag || plainRes.displayMarkdown !== '这是普通回答，不带定位头。') {
+  throw new Error('Expected plain response to pass straight through');
+}
+
+// Test 4: Retriever on real Nature paper if present
+if (fs.existsSync('/tmp/test_nature.html')) {
+  const html = fs.readFileSync('/tmp/test_nature.html', 'utf8');
+  const dom = new JSDOM(html, { url: 'https://www.nature.com/articles/s41467-026-69375-3' });
+  const naturePaper = extractPaperFromDocument(
+    dom.window.document,
+    'https://www.nature.com/articles/s41467-026-69375-3'
+  );
+  const hits = retrieveRelevantParagraphsForQuestion(
+    naturePaper,
+    '作者在 Fig. 1 里的单分子共定位实验是怎么做的？EB47 对 PARP1 有什么影响？',
+    null,
+    8
+  );
+  console.log(
+    'Nature retriever hits:',
+    hits.map((p) => `P${p.index}(${p.sectionCategory})`).join(', ')
+  );
+  const hasFig1Ref = hits.some((p) => p.referencedFigures.includes('Fig. 1'));
+  if (!hasFig1Ref || hits.length === 0) {
+    throw new Error('Expected retriever to recall paragraphs referencing Fig. 1');
+  }
+}
+
+// Test 5: cleanTextForSpeech
+const speech = cleanTextForSpeech(
+  '[[LOCATE: paragraphs=pm-p-1 | figures=Fig1]]\n## 结论\n请看 **PARP1** 在 Fig. 1a（见 P11）的表现，详情见 [链接](https://example.com)。'
+);
+console.log('Cleaned TTS text:', speech);
+if (
+  speech.includes('LOCATE') ||
+  speech.includes('**') ||
+  speech.includes('https://') ||
+  !speech.includes('PARP1') ||
+  !speech.includes('Figure 1a') ||
+  !speech.includes('第11段')
+) {
+  throw new Error(`cleanTextForSpeech failed: ${speech}`);
+}
+
+console.log('\nALL PARSER & VOICE LOCATOR TESTS PASSED!');
+

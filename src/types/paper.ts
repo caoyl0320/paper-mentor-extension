@@ -64,6 +64,26 @@ export interface ParagraphAnalysis {
   takeaway: string; // 一句话核心记忆点
 }
 
+export interface ReadingContext {
+  selectedText: string;
+  selectedParagraphId?: string;
+  visibleParagraphIds: string[];
+  visibleFigureIds: string[];
+  activeLightboxTitle?: string;
+}
+
+export interface VoiceChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: number;
+  viaVoice?: boolean;
+  contextSummary?: string;
+  locatedParagraphIds?: string[];
+  locatedFigureIds?: string[];
+  openFigureId?: string;
+}
+
 export interface PaperAnalysisCache {
   cacheKey: string;
   title: string;
@@ -75,4 +95,5 @@ export interface PaperAnalysisCache {
   figures: Record<string, string>; // figureId -> markdown breakdown
   labMeetingMarkdown?: string;
   chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  voiceHistory?: VoiceChatTurn[];
 }
