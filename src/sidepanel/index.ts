@@ -4,6 +4,8 @@ import {
   PaperAnalysisCache,
   PaperParagraph,
   ProviderId,
+  ReadingContext,
+  VoiceChatTurn,
 } from '../types/paper';
 import {
   clearPaperCache,
@@ -21,21 +23,34 @@ import {
   buildLabMeetingMessages,
   buildOverviewMessages,
   buildParagraphBatchMessages,
+  buildVoiceMentorMessages,
   parseParagraphBatchResponse,
 } from '../lib/prompts';
 import { exportFullPaperMarkdown, renderMarkdownToHtml } from '../lib/markdown';
+import { parseLocateHeader, retrieveRelevantParagraphsForQuestion } from '../lib/locator';
+import {
+  checkMicPermissionState,
+  openMicPermissionPopup,
+  StreamingTtsSpeaker,
+  VoiceRecognizer,
+} from '../lib/voice';
 
 let currentTabId: number | null = null;
 let currentPaper: ExtractedPaper | null = null;
 let currentCache: PaperAnalysisCache | null = null;
 let currentSettings: LlmSettings = { ...DEFAULT_SETTINGS };
 
-let activeTabName: 'overview' | 'paragraphs' | 'figures' | 'export' = 'overview';
+let activeTabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'export' = 'overview';
 let selectedSectionFilter = 'core';
 let selectedFigureId: string | null = null;
 let currentZoomPercent = 100;
 let activeAbortController: AbortController | null = null;
 let isGenerating = false;
+
+let latestReadingContext: ReadingContext | null = null;
+let gazePollTimer: number | null = null;
+let voiceRecognizer: VoiceRecognizer | null = null;
+let ttsSpeaker: StreamingTtsSpeaker | null = null;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -76,6 +91,7 @@ function setGeneratingState(running: boolean, statusMsg?: string) {
     'btn-batch-figures',
     'btn-run-lab-meeting',
     'btn-send-chat',
+    'btn-voice-send',
   ];
   for (const id of actionButtons) {
     const btn = document.getElementById(id) as HTMLButtonElement | null;
@@ -98,7 +114,7 @@ function ensureApiKeyOrOpenSettings(): boolean {
   return true;
 }
 
-function switchTab(tabName: 'overview' | 'paragraphs' | 'figures' | 'export') {
+function switchTab(tabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'export') {
   activeTabName = tabName;
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
@@ -106,6 +122,21 @@ function switchTab(tabName: 'overview' | 'paragraphs' | 'figures' | 'export') {
   document.querySelectorAll('.tab-pane').forEach((pane) => {
     pane.classList.toggle('active', pane.id === `tab-${tabName}`);
   });
+
+  if (gazePollTimer !== null) {
+    window.clearInterval(gazePollTimer);
+    gazePollTimer = null;
+  }
+
+  if (tabName === 'voice') {
+    refreshMicPermissionUi();
+    syncReadingGazeContext();
+    gazePollTimer = window.setInterval(() => {
+      if (activeTabName === 'voice' && !isGenerating) {
+        syncReadingGazeContext();
+      }
+    }, 2500);
+  }
 }
 
 function updateProviderBadge() {
@@ -165,16 +196,19 @@ async function refreshPaperFromActiveTab() {
 
   currentPaper = resp.paper;
   const existingCache = await loadPaperCache(currentPaper.cacheKey);
-  currentCache = existingCache || {
-    cacheKey: currentPaper.cacheKey,
-    title: currentPaper.title,
-    doi: currentPaper.doi,
-    url: currentPaper.url,
-    updatedAt: Date.now(),
-    paragraphs: {},
-    figures: {},
-    chatHistory: [],
-  };
+  currentCache = existingCache
+    ? { ...existingCache, voiceHistory: existingCache.voiceHistory || [] }
+    : {
+        cacheKey: currentPaper.cacheKey,
+        title: currentPaper.title,
+        doi: currentPaper.doi,
+        url: currentPaper.url,
+        updatedAt: Date.now(),
+        paragraphs: {},
+        figures: {},
+        chatHistory: [],
+        voiceHistory: [],
+      };
 
   if (
     !selectedFigureId ||
@@ -184,16 +218,25 @@ async function refreshPaperFromActiveTab() {
   }
 
   renderAllViews();
+  if (activeTabName === 'voice') {
+    syncReadingGazeContext();
+  }
 
-  // Check if user clicked "AI 逐子图精讲" on a specific figure inside the webpage
+  // Check if user clicked "AI 逐子图精讲" or "语音问导师" inside the webpage
   try {
-    const sess = await chrome.storage.session?.get(['pendingFocusFigureId', 'pendingFocusTimestamp']);
-    if (
-      sess?.pendingFocusFigureId &&
-      Date.now() - Number(sess.pendingFocusTimestamp || 0) < 15000
-    ) {
+    const sess = await chrome.storage.session?.get([
+      'pendingFocusFigureId',
+      'pendingTargetTab',
+      'pendingFocusTimestamp',
+    ]);
+    const isFresh = Date.now() - Number(sess?.pendingFocusTimestamp || 0) < 15000;
+    if (isFresh && sess?.pendingFocusFigureId) {
       await chrome.storage.session.remove(['pendingFocusFigureId', 'pendingFocusTimestamp']);
       focusAndAnalyzeFigure(String(sess.pendingFocusFigureId));
+    } else if (isFresh && sess?.pendingTargetTab) {
+      const targetTab = String(sess.pendingTargetTab) as typeof activeTabName;
+      await chrome.storage.session.remove(['pendingTargetTab', 'pendingFocusTimestamp']);
+      switchTab(targetTab);
     }
   } catch {
     // Ignore if session storage unavailable
@@ -211,6 +254,7 @@ function renderAllViews() {
   renderOverviewPane();
   renderParagraphsPane();
   renderFiguresPane();
+  renderVoicePane();
   renderExportAndLabPane();
 }
 
@@ -714,7 +758,458 @@ function focusAndAnalyzeFigure(figureId: string) {
   }
 }
 
-/* ==================== TAB 4: LAB MEETING, CHAT & EXPORT ==================== */
+/* ==================== TAB: VOICE MENTOR (SPEECH + GAZE + AUTO-LOCATE) ==================== */
+async function refreshMicPermissionUi() {
+  const card = $('mic-auth-card');
+  const state = await checkMicPermissionState();
+  card.classList.toggle('hidden', state === 'granted');
+}
+
+function formatContextSummary(ctx: ReadingContext | null, paper: ExtractedPaper | null): string {
+  if (!ctx || !paper) return '';
+  const parts: string[] = [];
+  if (ctx.selectedText) {
+    parts.push(`划选了 ${ctx.selectedText.length} 字符原句`);
+  }
+  if (ctx.visibleParagraphIds.length > 0) {
+    const pLabels = ctx.visibleParagraphIds
+      .slice(0, 2)
+      .map((pid) => {
+        const p = paper.paragraphs.find((item) => item.id === pid);
+        return p ? `P${p.index}(${p.sectionTitle})` : pid;
+      })
+      .join(', ');
+    parts.push(`正在看 ${pLabels}`);
+  }
+  if (ctx.visibleFigureIds.length > 0) {
+    const fLabels = ctx.visibleFigureIds
+      .map((fid) => {
+        const f = paper.figures.find((item) => item.id === fid);
+        return f ? f.label : fid;
+      })
+      .join(', ');
+    parts.push(`图表 ${fLabels}`);
+  }
+  if (ctx.activeLightboxTitle) {
+    parts.push(`大图检视中`);
+  }
+  return parts.join(' · ');
+}
+
+async function syncReadingGazeContext(): Promise<ReadingContext | null> {
+  const indicator = document.getElementById('voice-gaze-indicator');
+  if (!currentTabId || !currentPaper) {
+    if (indicator) indicator.textContent = '👀 请先在左侧打开一篇期刊文献';
+    return null;
+  }
+
+  const resp = await sendMessageToActiveTab<{ ok: boolean; context?: ReadingContext }>({
+    type: 'GET_READING_CONTEXT',
+  });
+  if (!resp?.ok || !resp.context) {
+    if (indicator) indicator.textContent = '👀 等待同步左侧阅读区域...';
+    return null;
+  }
+
+  latestReadingContext = resp.context;
+  const summary = formatContextSummary(latestReadingContext, currentPaper);
+  if (indicator) {
+    indicator.textContent = summary ? `👀 ${summary}` : '👀 已连接当前文献（滚动或划选即可自动感知）';
+  }
+  return latestReadingContext;
+}
+
+async function triggerLocateTargets(
+  paragraphIds: string[],
+  figureIds: string[],
+  openFigureId?: string,
+  label = '导师正在讲解此处'
+) {
+  await sendMessageToActiveTab({
+    type: 'LOCATE_TARGETS',
+    paragraphIds,
+    figureIds,
+    openFigureId,
+    label,
+  });
+}
+
+function renderVoicePane() {
+  const listEl = document.getElementById('voice-chat-list');
+  if (!listEl) return;
+
+  const history = currentCache?.voiceHistory || [];
+  if (history.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-hint" style="padding: 18px 12px;">
+        <strong>🎙️ 像和博导面对面一样聊论文</strong><br/><br/>
+        1. 左边滚动到任意段落或划选一句看不懂的英文，点击下方 <b>「🎙️ 点击开口问导师」</b>（或直接打字）。<br/>
+        2. 导师会在回答第 1 秒<b>自动帮你在左侧网页滚屏高亮定位证据</b>，并用自然语音开口给你讲透！
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = history
+    .map((turn) => {
+      if (turn.role === 'user') {
+        const ctxBadge = turn.contextSummary
+          ? `<span class="badge badge-teal">👀 ${escapeHtml(turn.contextSummary)}</span>`
+          : '';
+        const modeIcon = turn.viaVoice ? '🎙️ 语音提问' : '⌨️ 文字提问';
+        return `
+          <div class="chat-bubble user">
+            <div class="voice-turn-meta">
+              <span>${modeIcon}</span>
+              ${ctxBadge}
+            </div>
+            <div>${escapeHtml(turn.content)}</div>
+          </div>
+        `;
+      }
+
+      const pChips = (turn.locatedParagraphIds || [])
+        .map((pid) => {
+          const p = currentPaper?.paragraphs.find((item) => item.id === pid);
+          const lbl = p ? `📍 P${p.index} (${p.sectionTitle})` : `📍 ${pid}`;
+          return `<button type="button" class="locate-chip" data-vloc-pid="${escapeHtml(pid)}" title="点击立即在左侧网页定位高亮">${escapeHtml(lbl)}</button>`;
+        })
+        .join('');
+
+      const fChips = (turn.locatedFigureIds || [])
+        .map((fid) => {
+          const f = currentPaper?.figures.find((item) => item.id === fid);
+          const lbl = f ? `🖼️ ${f.label}` : `🖼️ ${fid}`;
+          return `<button type="button" class="locate-chip fig" data-vloc-fid="${escapeHtml(fid)}" title="点击定位并高亮该图">${escapeHtml(lbl)}</button>`;
+        })
+        .join('');
+
+      const openFigChip =
+        turn.openFigureId && turn.openFigureId !== 'none'
+          ? `<button type="button" class="locate-chip fig" data-vloc-openfig="${escapeHtml(turn.openFigureId)}">🔍 弹开高清图</button>`
+          : '';
+
+      const locateBar =
+        pChips || fChips || openFigChip
+          ? `<div class="voice-locate-bar"><span style="font-size:11px;color:#64748b;font-weight:600;">🎯 证据定位：</span>${pChips}${fChips}${openFigChip}</div>`
+          : '';
+
+      return `
+        <div class="chat-bubble assistant">
+          ${locateBar}
+          <div>${renderMarkdownToHtml(turn.content)}</div>
+          <div class="voice-bubble-footer">
+            <button type="button" class="mini-btn" data-vspeak-id="${escapeHtml(turn.id)}">🔊 朗读此段</button>
+            <button type="button" class="mini-btn" data-vmute="1">⏹ 停止</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('[data-vloc-pid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.getAttribute('data-vloc-pid');
+      if (pid) triggerLocateTargets([pid], [], undefined, '导师定位段落');
+    });
+  });
+
+  listEl.querySelectorAll('[data-vloc-fid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const fid = btn.getAttribute('data-vloc-fid');
+      if (fid) triggerLocateTargets([], [fid], undefined, '导师定位图表');
+    });
+  });
+
+  listEl.querySelectorAll('[data-vloc-openfig]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const fid = btn.getAttribute('data-vloc-openfig');
+      if (fid) triggerLocateTargets([], [fid], fid, '导师高清图表检视');
+    });
+  });
+
+  listEl.querySelectorAll('[data-vspeak-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-vspeak-id');
+      const turn = currentCache?.voiceHistory?.find((t) => t.id === id);
+      if (turn) ttsSpeaker?.speakFull(turn.content);
+    });
+  });
+
+  listEl.querySelectorAll('[data-vmute]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ttsSpeaker?.stop();
+    });
+  });
+
+  listEl.scrollTop = listEl.scrollHeight;
+}
+
+async function handleVoiceQuestionSubmit(rawQuestion: string, viaVoice: boolean) {
+  if (!currentPaper || !currentCache) {
+    showBanner('请先在左侧打开一篇学术论文网页后再提问。', { error: true });
+    return;
+  }
+  if (!ensureApiKeyOrOpenSettings()) return;
+  if (isGenerating) return;
+
+  const question = rawQuestion.trim();
+  if (!question) return;
+
+  // Barge-in: stop active mic listening and previous TTS audio immediately
+  voiceRecognizer?.stop();
+  ttsSpeaker?.stop();
+  ttsSpeaker?.resetStreamCursor();
+
+  const inputEl = $('voice-input') as HTMLTextAreaElement;
+  inputEl.value = '';
+
+  const useGaze = ($('chk-voice-gaze') as HTMLInputElement).checked;
+  const autoLocate = ($('chk-voice-locate') as HTMLInputElement).checked;
+  const useTts = ($('chk-voice-tts') as HTMLInputElement).checked;
+
+  const gazeCtx = useGaze ? await syncReadingGazeContext() : null;
+  const contextSummary = formatContextSummary(gazeCtx, currentPaper);
+  const matchedParas = retrieveRelevantParagraphsForQuestion(currentPaper, question, gazeCtx, 8);
+
+  currentCache.voiceHistory = currentCache.voiceHistory || [];
+  const prevHistory = [...currentCache.voiceHistory];
+
+  const userTurn: VoiceChatTurn = {
+    id: `vu-${Date.now()}`,
+    role: 'user',
+    content: question,
+    timestamp: Date.now(),
+    viaVoice,
+    contextSummary: contextSummary || undefined,
+  };
+
+  const assistantTurn: VoiceChatTurn = {
+    id: `va-${Date.now() + 1}`,
+    role: 'assistant',
+    content: '🎯 正在定位原文证据并思考解答...',
+    timestamp: Date.now(),
+    locatedParagraphIds: [],
+    locatedFigureIds: [],
+  };
+
+  currentCache.voiceHistory.push(userTurn, assistantTurn);
+  renderVoicePane();
+
+  activeAbortController = new AbortController();
+  setGeneratingState(true, '🎙️ 导师正在检索全文并定位讲解...');
+
+  let hasTriggeredLocate = false;
+
+  try {
+    const rawReply = await streamLlmCompletion({
+      settings: currentSettings,
+      messages: buildVoiceMentorMessages(
+        currentPaper,
+        question,
+        prevHistory,
+        gazeCtx,
+        matchedParas
+      ),
+      signal: activeAbortController.signal,
+      onToken: (_delta, acc) => {
+        const parsed = parseLocateHeader(acc, currentPaper!);
+        if (!parsed.headerReady) return;
+
+        assistantTurn.locatedParagraphIds = parsed.paragraphIds;
+        assistantTurn.locatedFigureIds = parsed.figureIds;
+        assistantTurn.openFigureId = parsed.openFigureId;
+        assistantTurn.content = parsed.displayMarkdown || '正在组织回答...';
+
+        if (!hasTriggeredLocate && (parsed.paragraphIds.length > 0 || parsed.figureIds.length > 0)) {
+          hasTriggeredLocate = true;
+          if (autoLocate) {
+            triggerLocateTargets(
+              parsed.paragraphIds,
+              parsed.figureIds,
+              parsed.openFigureId,
+              '导师正在讲解此处'
+            );
+          }
+        }
+
+        renderVoicePane();
+        if (useTts && parsed.displayMarkdown) {
+          ttsSpeaker?.feedStream(parsed.displayMarkdown, false);
+        }
+      },
+    });
+
+    const finalParsed = parseLocateHeader(rawReply, currentPaper);
+    assistantTurn.locatedParagraphIds = finalParsed.paragraphIds;
+    assistantTurn.locatedFigureIds = finalParsed.figureIds;
+    assistantTurn.openFigureId = finalParsed.openFigureId;
+    assistantTurn.content = finalParsed.displayMarkdown || rawReply;
+
+    if (
+      !hasTriggeredLocate &&
+      autoLocate &&
+      (finalParsed.paragraphIds.length > 0 || finalParsed.figureIds.length > 0)
+    ) {
+      triggerLocateTargets(
+        finalParsed.paragraphIds,
+        finalParsed.figureIds,
+        finalParsed.openFigureId,
+        '导师正在讲解此处'
+      );
+    }
+
+    if (useTts) {
+      ttsSpeaker?.feedStream(assistantTurn.content, true);
+    }
+
+    await savePaperCache(currentCache);
+    renderVoicePane();
+    hideBanner();
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      ttsSpeaker?.stop();
+      await savePaperCache(currentCache);
+      showBanner('⏹ 已停止语音回答。');
+    } else {
+      currentCache.voiceHistory.pop();
+      renderVoicePane();
+      showBanner((err as Error).message || String(err), { error: true });
+    }
+  } finally {
+    setGeneratingState(false);
+  }
+}
+
+function initVoiceMentorControls() {
+  const micBtn = $('btn-voice-mic') as HTMLButtonElement;
+  const inputEl = $('voice-input') as HTMLTextAreaElement;
+  const langSel = $('sel-stt-lang') as HTMLSelectElement;
+  const autoSendChk = $('chk-voice-autosend') as HTMLInputElement;
+  const ttsChk = $('chk-voice-tts') as HTMLInputElement;
+  const rateSel = $('sel-tts-rate') as HTMLSelectElement;
+  const muteBtn = $('btn-voice-mute-now') as HTMLButtonElement;
+
+  ttsSpeaker = new StreamingTtsSpeaker({
+    enabled: ttsChk.checked,
+    rate: Number(rateSel.value) || 1.15,
+    onSpeakingChange: (speaking) => {
+      muteBtn.classList.toggle('hidden', !speaking);
+    },
+  });
+
+  voiceRecognizer = new VoiceRecognizer({
+    lang: (langSel.value as 'zh-CN' | 'en-US') || 'zh-CN',
+    autoSubmitOnSilence: autoSendChk.checked,
+    onTranscript: (combined) => {
+      inputEl.value = combined;
+      inputEl.scrollTop = inputEl.scrollHeight;
+    },
+    onAutoSubmit: (finalText) => {
+      handleVoiceQuestionSubmit(finalText, true);
+    },
+    onStateChange: (listening) => {
+      micBtn.classList.toggle('listening', listening);
+      micBtn.textContent = listening ? '🔴 正在倾听... 再点一下立即发送' : '🎙️ 点击开口问导师';
+    },
+    onPermissionNeeded: () => {
+      $('mic-auth-card').classList.remove('hidden');
+      openMicPermissionPopup();
+    },
+    onError: (msg) => {
+      showBanner(msg, { error: true });
+    },
+  });
+
+  $('btn-grant-mic-popup').addEventListener('click', () => {
+    openMicPermissionPopup();
+  });
+
+  $('btn-sync-gaze').addEventListener('click', () => {
+    syncReadingGazeContext();
+  });
+
+  langSel.addEventListener('change', () => {
+    if (voiceRecognizer) {
+      voiceRecognizer.lang = (langSel.value as 'zh-CN' | 'en-US') || 'zh-CN';
+    }
+  });
+
+  autoSendChk.addEventListener('change', () => {
+    if (voiceRecognizer) {
+      voiceRecognizer.autoSubmitOnSilence = autoSendChk.checked;
+    }
+  });
+
+  ttsChk.addEventListener('change', () => {
+    ttsSpeaker?.setEnabled(ttsChk.checked);
+  });
+
+  rateSel.addEventListener('change', () => {
+    ttsSpeaker?.setRate(Number(rateSel.value) || 1.15);
+  });
+
+  muteBtn.addEventListener('click', () => {
+    ttsSpeaker?.stop();
+  });
+
+  micBtn.addEventListener('click', async () => {
+    if (!voiceRecognizer) return;
+    if (voiceRecognizer.isListening()) {
+      const spoken = inputEl.value.trim();
+      voiceRecognizer.stop();
+      if (spoken) {
+        handleVoiceQuestionSubmit(spoken, true);
+      }
+      return;
+    }
+
+    // Stop current TTS playback when user starts speaking (barge-in)
+    ttsSpeaker?.stop();
+
+    const permState = await checkMicPermissionState();
+    if (permState === 'denied' || permState === 'prompt') {
+      $('mic-auth-card').classList.remove('hidden');
+      if (permState === 'prompt') {
+        openMicPermissionPopup();
+        showBanner('请在弹出的小窗中点击「开启麦克风授权」后即可说话！');
+        return;
+      }
+    }
+
+    voiceRecognizer.start(inputEl.value);
+  });
+
+  $('btn-voice-send').addEventListener('click', () => {
+    handleVoiceQuestionSubmit(inputEl.value, false);
+  });
+
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleVoiceQuestionSubmit(inputEl.value, false);
+    }
+  });
+
+  document.querySelectorAll('#voice-quick-prompts [data-voice-q]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const q = btn.getAttribute('data-voice-q');
+      if (q) handleVoiceQuestionSubmit(q, false);
+    });
+  });
+
+  $('btn-clear-voice').addEventListener('click', async () => {
+    ttsSpeaker?.stop();
+    if (currentCache) {
+      currentCache.voiceHistory = [];
+      await savePaperCache(currentCache);
+      renderVoicePane();
+    }
+    await sendMessageToActiveTab({ type: 'CLEAR_SPOTLIGHT' });
+  });
+}
+
+/* ==================== TAB 5: LAB MEETING, CHAT & EXPORT ==================== */
 function renderExportAndLabPane() {
   if (!currentCache) return;
   const labOut = $('lab-meeting-output');
@@ -946,6 +1441,7 @@ async function init() {
   $('btn-close-settings').addEventListener('click', closeSettingsModal);
   $('btn-stop-stream').addEventListener('click', () => {
     activeAbortController?.abort();
+    ttsSpeaker?.stop();
   });
 
   // Tab 1
@@ -963,7 +1459,10 @@ async function init() {
   // Tab 3
   $('btn-batch-figures').addEventListener('click', analyzeAllFiguresBatch);
 
-  // Tab 4
+  // Tab 4: Voice Mentor
+  initVoiceMentorControls();
+
+  // Tab 5: Lab Meeting & Export
   $('btn-run-lab-meeting').addEventListener('click', runLabMeetingGenerator);
   $('btn-send-chat').addEventListener('click', handleSendChat);
   $('chat-input').addEventListener('keydown', (e) => {
@@ -976,8 +1475,10 @@ async function init() {
   $('btn-copy-md').addEventListener('click', copyMarkdownNote);
   $('btn-clear-cache').addEventListener('click', async () => {
     if (!currentPaper) return;
+    ttsSpeaker?.stop();
     await clearPaperCache(currentPaper.cacheKey);
     await sendMessageToActiveTab({ type: 'CLEAR_INLINE_ANNOTATIONS' });
+    await sendMessageToActiveTab({ type: 'CLEAR_SPOTLIGHT' });
     await refreshPaperFromActiveTab();
     showBanner('🗑️ 已清空当前论文的本地分析缓存。');
   });
@@ -1008,10 +1509,10 @@ async function init() {
     await saveSettings(currentSettings);
     updateProviderBadge();
     closeSettingsModal();
-    showBanner('✅ API 设置已保存！现在可以点击一键导读或逐图精讲了。');
+    showBanner('✅ API 设置已保存！现在可以点击一键导读、逐图精讲或开口问语音导师了。');
   });
 
-  // Listen for active tab changes or figure focus clicks from journal webpage
+  // Listen for active tab changes or figure focus / voice tab clicks from journal webpage
   chrome.tabs.onActivated.addListener(() => {
     if (!isGenerating) refreshPaperFromActiveTab();
   });
@@ -1030,6 +1531,18 @@ async function init() {
         focusAndAnalyzeFigure(msg.figureId);
       }
     }
+    if (msg?.type === 'SWITCH_TAB_IN_PANEL' && msg.targetTab) {
+      switchTab(msg.targetTab);
+    }
+    if (msg?.type === 'MIC_PERMISSION_GRANTED') {
+      $('mic-auth-card').classList.add('hidden');
+      showBanner('🎙️ 麦克风权限已开启！现在可以点击「点击开口问导师」直接说话提问。');
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    ttsSpeaker?.stop();
+    voiceRecognizer?.stop();
   });
 
   await refreshPaperFromActiveTab();

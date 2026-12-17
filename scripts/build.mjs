@@ -131,6 +131,7 @@ async function build() {
       background: 'src/background/index.ts',
       content: 'src/content/index.ts',
       sidepanel: 'src/sidepanel/index.ts',
+      'mic-permission': 'src/mic-permission/index.ts',
     },
     bundle: true,
     outdir: distDir,

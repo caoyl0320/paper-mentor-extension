@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "PaperMentor 研读导师 · AI 论文极限消化助手",
-  "short_name": "PaperMentor",
-  "version": "0.1.0",
-  "description": "在线看英文期刊论文一键深度消化：全局骨架拆解、逐段导师大白话带读、高清 Figure 原图提取与逐子图精讲、组会汇报提纲与 Markdown 导出。",
+  "name": "PaperMentor 研读导师 v0.2 · AI 论文语音伴读助手",
+  "short_name": "PaperMentor v0.2",
+  "version": "0.2.0",
+  "description": "在线看英文期刊论文一键深度消化与语音伴读：全局骨架、逐段导师带读、高清 Figure 精讲、组会汇报、以及面向论文的实时语音提问与自动滚屏定位。",
   "permissions": [
     "sidePanel",
     "storage",

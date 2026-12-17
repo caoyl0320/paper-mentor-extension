@@ -168,5 +168,31 @@ export function exportFullPaperMarkdown(
     parts.push(`# 四、组会汇报 PPT 提纲与口述讲稿\n\n${cache.labMeetingMarkdown}\n`);
   }
 
+  if (cache.voiceHistory && cache.voiceHistory.length > 0) {
+    parts.push(`---\n\n# 五、语音导师答疑记录\n`);
+    for (const turn of cache.voiceHistory) {
+      const timeStr = new Date(turn.timestamp).toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      if (turn.role === 'user') {
+        const ctxNote = turn.contextSummary ? ` *(${turn.contextSummary})*` : '';
+        parts.push(`### 🙋 学生提问 (${timeStr})${ctxNote}\n\n${turn.content}\n`);
+      } else {
+        const locTags: string[] = [];
+        for (const pid of turn.locatedParagraphIds || []) {
+          const p = paper.paragraphs.find((item) => item.id === pid);
+          locTags.push(p ? `P${p.index} (${p.sectionTitle})` : pid);
+        }
+        for (const fid of turn.locatedFigureIds || []) {
+          const f = paper.figures.find((item) => item.id === fid);
+          locTags.push(f ? f.label : fid);
+        }
+        const locLine = locTags.length > 0 ? `> 🎯 **定位锚点**：${locTags.join(' · ')}\n\n` : '';
+        parts.push(`### 🧬 导师回答 (${timeStr})\n\n${locLine}${turn.content}\n`);
+      }
+    }
+  }
+
   return parts.join('\n');
 }

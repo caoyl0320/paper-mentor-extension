@@ -1,4 +1,11 @@
-import { ExtractedPaper, ParagraphAnalysis, PaperFigure, PaperParagraph } from '../types/paper';
+import {
+  ExtractedPaper,
+  ParagraphAnalysis,
+  PaperFigure,
+  PaperParagraph,
+  ReadingContext,
+  VoiceChatTurn,
+} from '../types/paper';
 import { ChatMessage } from './llm';
 
 const MENTOR_SYSTEM_PROMPT = `你是一位顶尖高校生命科学与交叉学科的博士生导师，同时极其擅长把晦涩难懂的英文顶刊论文（Nature / Cell / Science / PNAS / EMBO 等）揉碎了讲给中国本科生和低年级研究生听。
@@ -283,3 +290,108 @@ export function buildChatQaMessages(
   msgs.push({ role: 'user', content: question });
   return msgs;
 }
+
+export function buildVoiceMentorMessages(
+  paper: ExtractedPaper,
+  question: string,
+  history: VoiceChatTurn[],
+  readingCtx: ReadingContext | null,
+  extraMatchedParas: PaperParagraph[]
+): ChatMessage[] {
+  const coreParas = paper.paragraphs.filter((p) => p.sectionCategory !== 'methods');
+  const includedIds = new Set<string>();
+  const paraLines: string[] = [];
+  let charBudget = 18000;
+
+  const pushParaLine = (p: PaperParagraph, tagPrefix = '') => {
+    if (includedIds.has(p.id)) return;
+    const line = `${tagPrefix}[ID=${p.id} | P${p.index} | ${p.sectionTitle}${p.subHeading ? ' > ' + p.subHeading : ''}] ${p.text}`;
+    if (charBudget - line.length < 0 && includedIds.size >= 4) return;
+    includedIds.add(p.id);
+    paraLines.push(line);
+    charBudget -= line.length;
+  };
+
+  // Prioritize retrieved relevant paragraphs (including Methods or deep Results) first
+  for (const p of extraMatchedParas) {
+    pushParaLine(p, '★高相关 ');
+  }
+
+  // Then fill with core paper flow in order
+  for (const p of coreParas) {
+    pushParaLine(p);
+  }
+
+  const figLines = paper.figures.map(
+    (f) => `[FigID=${f.id} | ${f.label}] ${f.title}\n图注: ${f.caption.slice(0, 650)}`
+  );
+
+  // Build reading gaze & selection context
+  const gazeParts: string[] = [];
+  if (readingCtx) {
+    if (readingCtx.selectedText) {
+      gazeParts.push(
+        `- 学生鼠标当前划选的英文原句（位于段落 ${readingCtx.selectedParagraphId || '未知'}）："${readingCtx.selectedText}"`
+      );
+    }
+    if (readingCtx.visibleParagraphIds.length > 0) {
+      const visDesc = readingCtx.visibleParagraphIds
+        .map((pid) => {
+          const p = paper.paragraphs.find((item) => item.id === pid);
+          return p ? `${pid} (P${p.index}, ${p.sectionTitle})` : pid;
+        })
+        .join('、');
+      gazeParts.push(`- 学生左屏视野正中央正在阅读的段落：${visDesc}`);
+    }
+    if (readingCtx.visibleFigureIds.length > 0) {
+      const figDesc = readingCtx.visibleFigureIds
+        .map((fid) => {
+          const f = paper.figures.find((item) => item.id === fid);
+          return f ? `${fid} (${f.label})` : fid;
+        })
+        .join('、');
+      gazeParts.push(`- 学生左屏视野中正在看的图表：${figDesc}`);
+    }
+    if (readingCtx.activeLightboxTitle) {
+      gazeParts.push(`- 学生正打开高清大图检视器查看：${readingCtx.activeLightboxTitle}`);
+    }
+  }
+
+  const gazeBlock =
+    gazeParts.length > 0
+      ? `\n【学生当前屏幕视线与划词状态】\n${gazeParts.join('\n')}`
+      : '';
+
+  const systemPrompt = `${MENTOR_SYSTEM_PROMPT}
+
+你现在正在以「面对面语音导师」的身份实时伴读当前论文。学生的提问可能来自浏览器语音识别，因此可能夹杂中英混说、谐音错字（例如把“图1”听成“图一”、把“这段话/这句话”直接指代左侧正在看的段落或划选内容）。请智能结合下方【学生当前屏幕视线与划词状态】和论文专业术语准确理解其意图。
+
+【输出格式死规定 — 极其重要】
+1. 你的回复 **第 1 行必须且只能是** 一条位置定位指令，格式严格如下（不要加代码块或额外前缀）：
+[[LOCATE: paragraphs=pm-p-11,pm-p-12 | figures=Fig1 | open_figure=none]]
+规则说明：
+- \`paragraphs=\` 填入最能回答或佐证该问题的 1~3 个真实段落 ID（如 \`pm-p-11\`；确实无法对应具体段落时填 \`none\`）。
+- \`figures=\` 填入最相关的 0~2 个图表 ID（如 \`Fig1\`；没有相关图时填 \`none\`）。
+- \`open_figure=\` **只有当**学生明确要求“打开/放大/弹出来看某张图”时填该图 ID（如 \`Fig1\`），其余情况必须填 \`none\`。
+2. **第 2 行开始**才是你开口对学生说的话（使用清晰的中文 Markdown）：
+- 第一句话先自然点出你刚刚在左屏帮他高亮定位的位置（例如：“你看我刚在左边给你高亮的 Results 第 11 段和 Fig. 1e……”），方便学生视线立刻聚焦。
+- 讲解风格要像真人导师坐在旁边指着屏幕答疑：先给直接结论，再顺着实验逻辑或长难句结构讲清原因，语气自然口语化、易听懂（不要长篇堆砌生硬翻译或枯燥列表），通常控制在 150~350 字（除非学生要求详细展开）。
+
+【当前论文索引】
+标题：《${paper.title}》（${paper.journal}）
+图表清单：
+${figLines.join('\n\n') || '（无图表）'}
+
+带 ID 编号的论文段落：
+${paraLines.join('\n\n')}
+${gazeBlock}`;
+
+  const msgs: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
+
+  for (const h of history.slice(-6)) {
+    msgs.push({ role: h.role, content: h.content });
+  }
+  msgs.push({ role: 'user', content: question });
+  return msgs;
+}
+
