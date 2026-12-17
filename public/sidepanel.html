@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PaperMentor 研读导师</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-row">
+        <div class="brand">
+          <span class="brand-logo">🧬</span>
+          <div>
+            <div class="brand-title">PaperMentor 研读导师</div>
+            <div class="brand-sub" id="provider-status-text">未配置 API Key</div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button type="button" id="btn-refresh-paper" class="icon-btn" title="重新抓取当前网页论文">🔄 抓取</button>
+          <button type="button" id="btn-open-settings" class="icon-btn settings-btn" title="配置大模型 API Key">⚙️ 设置</button>
+        </div>
+      </div>
+
+      <!-- Detected Paper Meta Card -->
+      <div id="paper-meta-card" class="paper-meta-card">
+        <div class="paper-badges">
+          <span id="meta-journal" class="badge badge-teal">等待识别期刊网页...</span>
+          <span id="meta-stats" class="badge badge-slate">-- 段 · -- 图</span>
+        </div>
+        <h1 id="meta-title" class="paper-title">请在左侧打开任意英文期刊论文网页（如 Nature / Cell / PMC / ScienceDirect / PNAS）</h1>
+      </div>
+
+      <!-- 4 Main Feature Tabs -->
+      <nav class="main-tabs">
+        <button type="button" class="tab-btn active" data-tab="overview">🦴 全局骨架</button>
+        <button type="button" class="tab-btn" data-tab="paragraphs">📖 逐段带读</button>
+        <button type="button" class="tab-btn" data-tab="figures">🖼️ 图表精讲</button>
+        <button type="button" class="tab-btn" data-tab="export">🎤 组会与导出</button>
+      </nav>
+    </header>
+
+    <!-- Global Error / Info Banner -->
+    <div id="status-banner" class="status-banner hidden">
+      <span id="status-banner-text"></span>
+      <button type="button" id="btn-stop-stream" class="btn-stop hidden">⏹ 停止生成</button>
+    </div>
+
+    <!-- Main Scrollable Workspace -->
+    <main class="workspace">
+      <!-- TAB 1: Global Skeleton Overview -->
+      <section id="tab-overview" class="tab-pane active">
+        <div class="action-card">
+          <div class="action-card-desc">
+            <strong>30 秒吃透全文骨架：</strong>提炼一句话人话总结、研究空白 (Gap)、实验路线图、关联 Figure 的核心证据链与局限性。
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-run-overview" class="primary-btn">✨ 一键生成导师全局导读</button>
+          </div>
+        </div>
+        <div id="overview-output" class="markdown-card empty-hint">
+          点击上方按钮，AI 导师将为你拆解整篇论文的科研逻辑骨架（结果自动按 DOI 本地缓存，下次打开秒出）。
+        </div>
+      </section>
+
+      <!-- TAB 2: Paragraph-by-Paragraph Mentor -->
+      <section id="tab-paragraphs" class="tab-pane">
+        <div class="toolbar-card">
+          <div id="section-filters" class="chip-row"></div>
+          <div class="para-controls">
+            <button type="button" id="btn-batch-paragraphs" class="primary-btn btn-sm">🚀 批量拆解当前章节</button>
+            <label class="inline-toggle" title="将已拆解的中文导师批注直接插入到左侧英文网页每个段落下方">
+              <input type="checkbox" id="chk-inline-webpage" />
+              <span>📌 嵌入网页正文对照读</span>
+            </label>
+          </div>
+        </div>
+        <div id="paragraphs-list" class="paragraphs-list"></div>
+      </section>
+
+      <!-- TAB 3: High-Res Figure Gallery & Panel-by-Panel Breakdown -->
+      <section id="tab-figures" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="fig-top-row">
+            <div id="figure-pills" class="chip-row"></div>
+            <button type="button" id="btn-batch-figures" class="secondary-btn btn-sm" title="依次自动精讲本文所有图表">⚡ 批量精讲全部图</button>
+          </div>
+        </div>
+
+        <div id="figure-detail-container" class="figure-detail-container">
+          <div class="empty-hint">当前页面暂未检测到论文图表</div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Lab Meeting PPT Outline, Q&A & Markdown Export -->
+      <section id="tab-export" class="tab-pane">
+        <!-- Export Bar -->
+        <div class="action-card">
+          <div class="section-subtitle">📥 沉淀到个人知识库 (Obsidian / Notion / 思源)</div>
+          <div class="action-card-desc">将本文元数据、高清原图直链、全局骨架、所有已拆解段落、图表精讲及组会讲稿一键打包导出。</div>
+          <div class="btn-row">
+            <button type="button" id="btn-download-md" class="primary-btn btn-sm">💾 下载 Markdown 笔记 (.md)</button>
+            <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文 Markdown</button>
+            <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的本地缓存记录">🗑️ 清空缓存</button>
+          </div>
+        </div>
+
+        <!-- Lab Meeting PPT Generator -->
+        <div class="action-card">
+          <div class="section-subtitle">🎤 一键生成组会汇报 PPT 提纲 & 口述讲稿</div>
+          <div class="action-card-desc">自动规划 8~10 页组会 PPT 结构（含每页配图建议、脱稿口述台词）+ 导师最可能追问的 3 个刁钻问题与回答预案。</div>
+          <div class="btn-row">
+            <button type="button" id="btn-run-lab-meeting" class="primary-btn btn-sm">🎤 生成组会汇报提纲与讲稿</button>
+          </div>
+          <div id="lab-meeting-output" class="markdown-card mt-10 hidden"></div>
+        </div>
+
+        <!-- Free Q&A with Paper -->
+        <div class="action-card">
+          <div class="section-subtitle">💬 随时追问导师（基于本文全文与图注）</div>
+          <div id="chat-messages" class="chat-messages"></div>
+          <div class="chat-input-row">
+            <textarea id="chat-input" rows="2" placeholder="例如：作者在 Fig. 1e 为什么要加未标记的竞争性 PARP1？或者某个对照实验怎么理解？"></textarea>
+            <button type="button" id="btn-send-chat" class="primary-btn btn-sm">发送</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Settings Modal Drawer -->
+    <div id="settings-modal" class="modal-backdrop hidden">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2>⚙️ 大模型 API 设置</h2>
+          <button type="button" id="btn-close-settings" class="icon-btn">✕</button>
+        </div>
+        <div class="modal-body">
+          <label class="field-label">选择模型服务商预设</label>
+          <select id="cfg-provider" class="field-input"></select>
+          <p id="cfg-provider-help" class="field-help"></p>
+
+          <label class="field-label">API Key <span class="req">*</span>（仅加密保存在你本机浏览器，绝不上传第三方）</label>
+          <input type="password" id="cfg-apikey" class="field-input" placeholder="sk-..." autocomplete="off" />
+
+          <label class="field-label">API Base URL</label>
+          <input type="text" id="cfg-baseurl" class="field-input" placeholder="https://api.deepseek.com" />
+
+          <label class="field-label">模型名称 (Model)</label>
+          <div class="model-combo">
+            <input type="text" id="cfg-model" class="field-input" placeholder="deepseek-chat" />
+            <div id="cfg-model-chips" class="chip-row mt-6"></div>
+          </div>
+
+          <hr class="divider" />
+
+          <label class="inline-toggle">
+            <input type="checkbox" id="cfg-enable-vision" />
+            <span><strong>可选进阶：启用多模态视觉模型直接看图</strong>（不勾选时默认采用“高清图展示 + 完整图注与正文实验段深度联读”，单用 DeepSeek 即可完美运行）</span>
+          </label>
+
+          <div id="vision-extra-fields" class="vision-box hidden">
+            <label class="field-label">视觉接口来源</label>
+            <select id="cfg-vision-provider" class="field-input">
+              <option value="same">直接复用上方主模型（适合主模型已是 Qwen-VL / Gemini / GPT-4o）</option>
+              <option value="qwen_vl">阿里云百炼 Qwen-VL (OpenAI 兼容)</option>
+              <option value="gemini">Google Gemini 原生多模态</option>
+              <option value="openai_compat">其他 OpenAI 兼容视觉接口</option>
+            </select>
+
+            <div id="vision-custom-inputs">
+              <label class="field-label">视觉模型 API Key（留空则复用上方主 Key）</label>
+              <input type="password" id="cfg-vision-apikey" class="field-input" placeholder="sk-... 或 AIza..." />
+
+              <label class="field-label">视觉模型 Base URL</label>
+              <input type="text" id="cfg-vision-baseurl" class="field-input" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+
+              <label class="field-label">视觉模型名称</label>
+              <input type="text" id="cfg-vision-model" class="field-input" placeholder="qwen-vl-max" />
+            </div>
+          </div>
+
+          <div id="cfg-test-result" class="test-result hidden"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-test-api" class="secondary-btn">🔌 测试连接</button>
+          <button type="button" id="btn-save-settings" class="primary-btn">💾 保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

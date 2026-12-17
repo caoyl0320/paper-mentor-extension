@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "PaperMentor 研读导师 · AI 论文极限消化助手",
+  "short_name": "PaperMentor",
+  "version": "0.1.0",
+  "description": "在线看英文期刊论文一键深度消化：全局骨架拆解、逐段导师大白话带读、高清 Figure 原图提取与逐子图精讲、组会汇报提纲与 Markdown 导出。",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_title": "打开 PaperMentor AI 论文精读侧边栏",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
