@@ -8,6 +8,7 @@ import {
   PaperHighlightNote,
   PaperParagraph,
   ParsedAttachmentRecord,
+  PptThemeId,
   ProviderId,
   ReadingContext,
   VoiceChatTurn,
@@ -46,6 +47,12 @@ import {
   VoiceRecognizer,
 } from '../lib/voice';
 import { downloadAndParseAttachment } from '../lib/attachments';
+import { renderMechanismCartoonSvg } from '../lib/diagram';
+import {
+  buildPptxBinary,
+  downloadPptxFile,
+  generateAcademicPptDeck,
+} from '../lib/ppt';
 
 let currentTabId: number | null = null;
 let currentPaper: ExtractedPaper | null = null;
@@ -60,10 +67,13 @@ let activeTabName:
   | 'voice'
   | 'annotations'
   | 'attachments'
+  | 'ppt'
   | 'export' = 'overview';
 let selectedSectionFilter = 'core';
 let selectedFigureId: string | null = null;
 let selectedHighlightColorFilter: 'all' | HighlightColor = 'all';
+let selectedPptTheme: PptThemeId = 'navy';
+let selectedPptSlideIndex = 0;
 const expandedAttachmentIds = new Set<string>();
 const selectedSheetByAttachment = new Map<string, number>();
 let currentZoomPercent = 100;
@@ -138,7 +148,7 @@ function ensureApiKeyOrOpenSettings(): boolean {
 }
 
 function switchTab(
-  tabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'annotations' | 'attachments' | 'export'
+  tabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'annotations' | 'attachments' | 'ppt' | 'export'
 ) {
   activeTabName = tabName;
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -173,6 +183,11 @@ function updateTabBadges() {
   if (attBtn) {
     const cnt = currentPaper?.attachments?.length || 0;
     attBtn.textContent = cnt > 0 ? `📎 附件(${cnt})` : '📎 审稿附件';
+  }
+  const pptBtn = document.getElementById('tab-btn-ppt');
+  if (pptBtn) {
+    const slideCnt = currentCache?.pptDeck?.slides?.length || 0;
+    pptBtn.textContent = slideCnt > 0 ? `🎞️ PPT(${slideCnt})` : '🎞️ PPT生成';
   }
 }
 
@@ -250,6 +265,7 @@ async function refreshPaperFromActiveTab() {
     dataAvailabilityText: resp.paper.dataAvailabilityText || '',
     codeAvailabilityText: resp.paper.codeAvailabilityText || '',
     peerReviewHtmlText: resp.paper.peerReviewHtmlText || '',
+    references: resp.paper.references || [],
   };
 
   const existingCache = await loadPaperCache(currentPaper.cacheKey);
@@ -273,6 +289,11 @@ async function refreshPaperFromActiveTab() {
         parsedAttachments: {},
         includeAttachmentsInQa: true,
       };
+
+  selectedPptSlideIndex = 0;
+  if (currentCache.pptDeck?.theme) {
+    selectedPptTheme = currentCache.pptDeck.theme;
+  }
 
   currentAnnotations = await loadPaperAnnotations(currentPaper.cacheKey);
 
@@ -330,6 +351,7 @@ function renderAllViews() {
   renderVoicePane();
   renderAnnotationsPane();
   renderAttachmentsPane();
+  renderPptPane();
   renderExportAndLabPane();
 }
 
@@ -1172,6 +1194,7 @@ function initVoiceMentorControls() {
     rate: Number(rateSel.value) || 1.15,
     onSpeakingChange: (speaking) => {
       muteBtn.classList.toggle('hidden', !speaking);
+      document.getElementById('btn-ppt-tts-stop')?.classList.toggle('hidden', !speaking);
     },
   });
 
@@ -1687,7 +1710,268 @@ async function parseAndAnalyzeAttachment(attId: string, withAi: boolean) {
   }
 }
 
-/* ==================== TAB 7: LAB MEETING, CHAT & EXPORT ==================== */
+/* ==================== TAB 7: ACADEMIC PPT STUDIO ==================== */
+function persistCurrentPptNotesSilently() {
+  if (!currentCache?.pptDeck?.slides?.length) return;
+  const idx = Math.max(0, Math.min(selectedPptSlideIndex, currentCache.pptDeck.slides.length - 1));
+  const slide = currentCache.pptDeck.slides[idx];
+  const notesEl = document.getElementById('ppt-speaker-notes') as HTMLTextAreaElement | null;
+  if (!notesEl || slide.speakerNotes === notesEl.value) return;
+  slide.speakerNotes = notesEl.value;
+  savePaperCache(currentCache).catch(() => {});
+}
+
+function renderPptPane() {
+  const genBtn = $('btn-generate-ppt') as HTMLButtonElement;
+  const exportBtn = $('btn-export-pptx') as HTMLButtonElement;
+  const litDrawer = $('ppt-literature-drawer') as HTMLDetailsElement;
+  const litSummary = $('ppt-literature-summary');
+  const litList = $('ppt-literature-list');
+  const previewContainer = $('ppt-preview-container');
+  const counterEl = $('ppt-slide-counter');
+  const pillsEl = $('ppt-slide-pills');
+  const canvasEl = $('ppt-slide-canvas');
+  const notesEl = $('ppt-speaker-notes') as HTMLTextAreaElement;
+  const editTitleEl = $('ppt-edit-title') as HTMLInputElement;
+  const editBulletsEl = $('ppt-edit-bullets') as HTMLTextAreaElement;
+  const prevBtn = $('btn-ppt-prev') as HTMLButtonElement;
+  const nextBtn = $('btn-ppt-next') as HTMLButtonElement;
+
+  document.querySelectorAll('.ppt-theme-btn[data-ppt-theme]').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-ppt-theme') === selectedPptTheme);
+  });
+
+  const deck = currentCache?.pptDeck;
+  if (!deck || !deck.slides || deck.slides.length === 0) {
+    genBtn.textContent = '✨ 一键生成完整学术 PPT';
+    exportBtn.disabled = true;
+    litDrawer.classList.add('hidden');
+    previewContainer.classList.add('hidden');
+    return;
+  }
+
+  genBtn.textContent = '🔄 重新生成全篇学术 PPT';
+  exportBtn.disabled = false;
+
+  // Related background literature drawer
+  const relList = deck.relatedLiterature || [];
+  if (relList.length > 0) {
+    litDrawer.classList.remove('hidden');
+    litSummary.textContent = `📚 已关联真实背景文献（${relList.length} 篇 · 原文引文 + PubMed）`;
+    litList.innerHTML = relList
+      .map((item, i) => {
+        const href = item.url || (item.doi ? `https://doi.org/${item.doi}` : '');
+        const titleHtml = href
+          ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="ppt-lit-title">${escapeHtml(item.title)}</a>`
+          : `<span class="ppt-lit-title">${escapeHtml(item.title)}</span>`;
+        return `
+          <div class="ppt-lit-item">
+            <div class="ppt-lit-item-head">
+              <span class="ppt-lit-badge">[LIT-${i + 1}] ${escapeHtml(item.relevanceTag || item.source)}</span>
+              <span style="font-size:10.5px;color:#64748b;">${escapeHtml(item.journal || '')}${item.year ? ` (${escapeHtml(item.year)})` : ''}</span>
+            </div>
+            <div>${titleHtml}</div>
+            ${item.abstractSnippet ? `<div class="ppt-lit-meta">${escapeHtml(item.abstractSnippet.slice(0, 140))}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+  } else {
+    litDrawer.classList.add('hidden');
+  }
+
+  previewContainer.classList.remove('hidden');
+  selectedPptSlideIndex = Math.max(0, Math.min(selectedPptSlideIndex, deck.slides.length - 1));
+  const slide = deck.slides[selectedPptSlideIndex];
+
+  counterEl.textContent = `第 ${selectedPptSlideIndex + 1} / ${deck.slides.length} 页 · ${slide.sectionTag}`;
+  prevBtn.disabled = selectedPptSlideIndex === 0;
+  nextBtn.disabled = selectedPptSlideIndex >= deck.slides.length - 1;
+
+  pillsEl.innerHTML = deck.slides
+    .map((s, idx) => {
+      const shortLbl =
+        s.kind === 'cover'
+          ? '封面'
+          : s.kind === 'background_literature'
+            ? '背景文献'
+            : s.kind === 'background_cartoon'
+              ? '假设卡通'
+              : s.kind === 'research_design'
+                ? '研究设计'
+                : s.kind === 'working_model_cartoon'
+                  ? '机制模型'
+                  : s.kind === 'limitations_future'
+                    ? '局限展望'
+                    : s.figureLabel || `P${idx + 1}`;
+      return `<button type="button" class="ppt-pill-btn ${idx === selectedPptSlideIndex ? 'active' : ''}" data-ppt-goto="${idx}">${idx + 1}. ${escapeHtml(shortLbl)}</button>`;
+    })
+    .join('');
+
+  pillsEl.querySelectorAll('[data-ppt-goto]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      persistCurrentPptNotesSilently();
+      const targetIdx = Number(btn.getAttribute('data-ppt-goto'));
+      if (Number.isFinite(targetIdx)) {
+        selectedPptSlideIndex = targetIdx;
+        renderPptPane();
+      }
+    });
+  });
+
+  // Render live 16:9 slide preview card
+  canvasEl.className = `ppt-slide-canvas ppt-theme-${deck.theme || selectedPptTheme}`;
+
+  const cartoonHtml = slide.diagramSpec
+    ? `<div class="ppt-preview-svg-box">${renderMechanismCartoonSvg(slide.diagramSpec, deck.theme || selectedPptTheme)}</div>`
+    : '';
+
+  const imgSrc = slide.figureDataUrl || slide.figureImageUrl || '';
+  const figHtml =
+    (slide.kind === 'main_figure' || slide.kind === 'supp_figure') && imgSrc
+      ? `<div class="ppt-preview-fig-box"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(slide.figureLabel || 'Figure')}" loading="lazy" /></div>`
+      : '';
+
+  const litPtsHtml =
+    slide.literaturePoints && slide.literaturePoints.length > 0
+      ? `<div class="ppt-preview-lit-grid">${slide.literaturePoints
+          .map(
+            (lp) => `
+              <div class="ppt-preview-lit-card">
+                <div style="font-weight:700;color:#0f2942;">${escapeHtml(lp.citationLabel)} · ${escapeHtml(lp.point)}</div>
+                <div style="color:#475569;margin-top:2px;">${escapeHtml(lp.evidenceSummary)}</div>
+              </div>
+            `,
+          )
+          .join('')}</div>`
+      : '';
+
+  const bulletsHtml =
+    slide.bullets && slide.bullets.length > 0
+      ? `<ul class="ppt-preview-bullets">${slide.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+      : '';
+
+  const calloutHtml = slide.highlightCallout
+    ? `<div class="ppt-preview-callout">💡 核心亮点：${escapeHtml(slide.highlightCallout)}</div>`
+    : '';
+
+  canvasEl.innerHTML = `
+    <span class="ppt-preview-badge">${escapeHtml(slide.sectionTag)}</span>
+    <div class="ppt-preview-title">${escapeHtml(slide.actionTitle)}</div>
+    ${slide.subtitle ? `<div class="ppt-preview-subtitle">${escapeHtml(slide.subtitle)}</div>` : ''}
+    ${cartoonHtml}
+    ${figHtml}
+    ${litPtsHtml}
+    ${bulletsHtml}
+    ${calloutHtml}
+  `;
+
+  notesEl.value = slide.speakerNotes || '';
+  editTitleEl.value = slide.actionTitle || '';
+  editBulletsEl.value = (slide.bullets || []).join('\n');
+}
+
+async function runGeneratePptDeck() {
+  if (!currentPaper || !currentCache) return;
+  if (!ensureApiKeyOrOpenSettings()) return;
+  if (isGenerating) return;
+
+  const progressWrap = $('ppt-progress-wrap');
+  const progressBar = $('ppt-progress-bar');
+  const progressText = $('ppt-progress-text');
+
+  progressWrap.classList.remove('hidden');
+  progressBar.style.width = '5%';
+  progressText.textContent = '准备收集原文引文、图表与附件上下文...';
+
+  activeAbortController = new AbortController();
+  setGeneratingState(true, '正在策划并生成完整学术 PPT（含机制卡通图与逐页备注）...');
+
+  try {
+    const attachmentsDigest = buildSupplementalContextDigest(
+      currentPaper,
+      currentCache,
+      currentPaper.title,
+    );
+    const deck = await generateAcademicPptDeck({
+      paper: currentPaper,
+      settings: currentSettings,
+      overviewMarkdown: currentCache.overviewMarkdown,
+      paragraphs: currentCache.paragraphs,
+      figures: currentCache.figures,
+      attachmentsDigest,
+      theme: selectedPptTheme,
+      tabId: currentTabId,
+      signal: activeAbortController.signal,
+      onProgress: (stage, pct) => {
+        progressBar.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+        progressText.textContent = stage;
+      },
+    });
+
+    currentCache.pptDeck = deck;
+    selectedPptSlideIndex = 0;
+    await savePaperCache(currentCache);
+    updateTabBadges();
+    renderPptPane();
+    showBanner(`✅ 学术 PPT 生成完毕（共 ${deck.slides.length} 页，含全部主图、高频附图、机制卡通图与逐页备注）！`);
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      showBanner('⏹ 已取消 PPT 生成。');
+    } else {
+      showBanner((err as Error).message || String(err), { error: true });
+    }
+  } finally {
+    setGeneratingState(false);
+    setTimeout(() => {
+      progressWrap.classList.add('hidden');
+    }, 1200);
+  }
+}
+
+async function handleExportPptx() {
+  if (!currentPaper || !currentCache?.pptDeck?.slides?.length) {
+    showBanner('请先点击「✨ 一键生成完整学术 PPT」，再导出 .pptx 文件。', { error: true });
+    return;
+  }
+  persistCurrentPptNotesSilently();
+  const exportBtn = $('btn-export-pptx') as HTMLButtonElement;
+  const prevText = exportBtn.textContent;
+  exportBtn.disabled = true;
+  exportBtn.textContent = '⏳ 正在打包高清 .pptx...';
+
+  try {
+    const bytes = await buildPptxBinary(currentCache.pptDeck, currentPaper);
+    downloadPptxFile(bytes, currentPaper.title || 'PaperMentor_Presentation');
+    showBanner('🎉 已导出高清学术 PPT（.pptx，含每页演讲备注与机制模式图 PNG）！');
+  } catch (err) {
+    showBanner(`❌ 导出 .pptx 失败：${(err as Error).message || String(err)}`, { error: true });
+  } finally {
+    exportBtn.disabled = false;
+    exportBtn.textContent = prevText || '⬇️ 导出 .pptx 文件';
+  }
+}
+
+async function handleSaveCurrentPptSlideEdits() {
+  if (!currentCache?.pptDeck?.slides?.length) return;
+  const idx = Math.max(0, Math.min(selectedPptSlideIndex, currentCache.pptDeck.slides.length - 1));
+  const slide = currentCache.pptDeck.slides[idx];
+  const titleInput = ($('ppt-edit-title') as HTMLInputElement).value.trim();
+  const bulletsLines = ($('ppt-edit-bullets') as HTMLTextAreaElement).value
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const notesVal = ($('ppt-speaker-notes') as HTMLTextAreaElement).value;
+
+  if (titleInput) slide.actionTitle = titleInput;
+  slide.bullets = bulletsLines;
+  slide.speakerNotes = notesVal;
+  await savePaperCache(currentCache);
+  renderPptPane();
+  showBanner(`✅ 第 ${idx + 1} 页内容与演讲备注已保存，将自动写入导出的 .pptx！`);
+}
+
+/* ==================== TAB 8: LAB MEETING, CHAT & EXPORT ==================== */
 function renderExportAndLabPane() {
   if (!currentCache) return;
   const labOut = $('lab-meeting-output');
@@ -1960,7 +2244,53 @@ async function init() {
     await savePaperCache(currentCache);
   });
 
-  // Tab 7: Lab Meeting & Export
+  // Tab 7: Academic PPT Studio
+  document.querySelectorAll('.ppt-theme-btn[data-ppt-theme]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextTheme = btn.getAttribute('data-ppt-theme') as PptThemeId | null;
+      if (!nextTheme) return;
+      selectedPptTheme = nextTheme;
+      if (currentCache?.pptDeck) {
+        currentCache.pptDeck.theme = nextTheme;
+        await savePaperCache(currentCache);
+      }
+      renderPptPane();
+    });
+  });
+  $('btn-generate-ppt').addEventListener('click', runGeneratePptDeck);
+  $('btn-export-pptx').addEventListener('click', handleExportPptx);
+  $('btn-ppt-prev').addEventListener('click', () => {
+    persistCurrentPptNotesSilently();
+    if (selectedPptSlideIndex > 0) {
+      selectedPptSlideIndex--;
+      renderPptPane();
+    }
+  });
+  $('btn-ppt-next').addEventListener('click', () => {
+    persistCurrentPptNotesSilently();
+    const maxIdx = (currentCache?.pptDeck?.slides?.length || 1) - 1;
+    if (selectedPptSlideIndex < maxIdx) {
+      selectedPptSlideIndex++;
+      renderPptPane();
+    }
+  });
+  $('btn-ppt-save-slide').addEventListener('click', handleSaveCurrentPptSlideEdits);
+  $('ppt-speaker-notes').addEventListener('blur', persistCurrentPptNotesSilently);
+  $('ppt-speaker-notes').addEventListener('change', persistCurrentPptNotesSilently);
+  $('btn-ppt-tts-note').addEventListener('click', () => {
+    const text = ($('ppt-speaker-notes') as HTMLTextAreaElement).value.trim();
+    if (!text) {
+      showBanner('当前页暂无演讲备注可朗读。', { error: true });
+      return;
+    }
+    ttsSpeaker?.setEnabled(true);
+    ttsSpeaker?.speakFull(text);
+  });
+  $('btn-ppt-tts-stop').addEventListener('click', () => {
+    ttsSpeaker?.stop();
+  });
+
+  // Tab 8: Lab Meeting & Export
   $('btn-run-lab-meeting').addEventListener('click', runLabMeetingGenerator);
   $('btn-send-chat').addEventListener('click', handleSendChat);
   $('chat-input').addEventListener('keydown', (e) => {

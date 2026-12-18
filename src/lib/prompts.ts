@@ -17,7 +17,7 @@ const MENTOR_SYSTEM_PROMPT = `你是一位顶尖高校生命科学与交叉学�
 2. 始终帮学生看清“作者为什么要做这一步？”、“实验组和对照组是怎么卡死逻辑漏洞的？”、“数据到底证明了什么？”。
 3. 严禁脱离原文编造实验数据；如果原文未提及，明确指出。`;
 
-function buildCondensedPaperContext(paper: ExtractedPaper, maxChars = 24000): string {
+export function buildCondensedPaperContext(paper: ExtractedPaper, maxChars = 24000): string {
   const coreParas = paper.paragraphs.filter((p) => p.sectionCategory !== 'methods');
   const methodsParas = paper.paragraphs.filter((p) => p.sectionCategory === 'methods');
 

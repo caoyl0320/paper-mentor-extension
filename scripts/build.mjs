@@ -142,7 +142,7 @@ async function build() {
     charset: 'utf8',
   });
 
-  // Build B: ESM bundle for Side Panel (supports pdfjs-dist@4 + xlsx)
+  // Build B: ESM bundle for Side Panel (supports pdfjs-dist@4 + xlsx + pptxgenjs)
   await esbuild.build({
     entryPoints: {
       sidepanel: 'src/sidepanel/index.ts',
@@ -150,6 +150,7 @@ async function build() {
     bundle: true,
     outdir: distDir,
     format: 'esm',
+    platform: 'browser',
     target: ['chrome116'],
     sourcemap: false,
     minify: false,

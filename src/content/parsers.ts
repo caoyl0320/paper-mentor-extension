@@ -5,6 +5,7 @@ import {
   PaperAttachment,
   PaperFigure,
   PaperParagraph,
+  PaperReference,
 } from '../types/paper';
 
 const IGNORED_SECTION_PATTERNS = [
@@ -789,6 +790,8 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
   const normalizedUrl = pageUrl.split('#')[0].split('?')[0];
   const cacheKey = rawDoi ? `doi:${rawDoi.toLowerCase()}` : `url:${normalizedUrl}`;
 
+  const references = extractReferencesFromDocument(doc, pageUrl, paragraphs);
+
   return {
     cacheKey,
     url: pageUrl,
@@ -807,6 +810,335 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
     dataAvailabilityText: extra.dataAvailabilityText,
     codeAvailabilityText: extra.codeAvailabilityText,
     peerReviewHtmlText: extra.peerReviewHtmlText,
+    references,
     extractedAt: Date.now(),
   };
+}
+
+function cleanRefNoise(raw: string): string {
+  return raw
+    .replace(/\b(Article|CAS|PubMed|PubMed Central|Google Scholar|ADS|CrossRef|Web of Science)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectIntroCitedIndices(
+  doc: Document,
+  paragraphs?: PaperParagraph[],
+): { citedHashes: Set<string>; citedNums: Set<number> } {
+  const citedHashes = new Set<string>();
+  const citedNums = new Set<number>();
+
+  // 1) Collect hash links from Introduction / pre-Results sections in DOM
+  const introContainers: Element[] = [];
+  const sections = Array.from(doc.querySelectorAll('section, div[id*="sec" i], div.section'));
+  for (const sec of sections) {
+    const label = cleanText(
+      sec.getAttribute('data-title') ||
+        sec.querySelector('h1, h2, h3')?.textContent ||
+        '',
+    ).toLowerCase();
+    if (/^(results?|methods?|materials and methods?|experimental|discussion|acknowledg|references?|data availability)/i.test(label)) {
+      if (introContainers.length > 0) break;
+      continue;
+    }
+    if (/(intro|introduction|background|main|overview)/i.test(label)) {
+      introContainers.push(sec);
+    }
+  }
+
+  const scanRootElements: Element[] =
+    introContainers.length > 0
+      ? introContainers
+      : Array.from(doc.querySelectorAll('article p, main p, .c-article-body p')).slice(0, 12);
+
+  for (const el of scanRootElements) {
+    const links = Array.from(el.querySelectorAll('a[href*="#"]'));
+    for (const a of links) {
+      const href = a.getAttribute('href') || '';
+      const hashIdx = href.indexOf('#');
+      if (hashIdx >= 0) {
+        const frag = href.slice(hashIdx + 1).trim();
+        if (/^(ref|cr|bib|b|cit|r)\w*/i.test(frag) || /\d+$/.test(frag)) {
+          citedHashes.add(frag.toLowerCase());
+          const mNum = frag.match(/(\d+)$/);
+          if (mNum) {
+            const n = Number(mNum[1]);
+            if (n >= 1 && n <= 200) citedNums.add(n);
+          }
+        }
+      }
+      const anchorText = cleanText(a.textContent || '');
+      const rangeMatch = anchorText.match(/^(\d{1,3})\s*[–-]\s*(\d{1,3})$/);
+      if (rangeMatch) {
+        const start = Number(rangeMatch[1]);
+        const end = Number(rangeMatch[2]);
+        if (end >= start && end - start <= 15) {
+          for (let k = start; k <= end; k++) citedNums.add(k);
+        }
+      } else if (/^\d{1,3}$/.test(anchorText)) {
+        const n = Number(anchorText);
+        if (n >= 1 && n <= 200) citedNums.add(n);
+      }
+    }
+
+    const sups = Array.from(el.querySelectorAll('sup'));
+    for (const sup of sups) {
+      const txt = cleanText(sup.textContent || '');
+      for (const part of txt.split(/[,;]/)) {
+        const r = part.trim().match(/^(\d{1,3})\s*[–-]\s*(\d{1,3})$/);
+        if (r) {
+          const s = Number(r[1]);
+          const e = Number(r[2]);
+          if (e >= s && e - s <= 15) {
+            for (let k = s; k <= e; k++) citedNums.add(k);
+          }
+        } else if (/^\d{1,3}$/.test(part.trim())) {
+          const n = Number(part.trim());
+          if (n >= 1 && n <= 200) citedNums.add(n);
+        }
+      }
+    }
+  }
+
+  // 2) Also scan Intro paragraphs' plain text for bracketed / superscript-style citations
+  if (paragraphs && paragraphs.length > 0) {
+    const firstResultsIdx = paragraphs.findIndex((p) =>
+      /\b(results?|methods?|discussion)\b/i.test(p.sectionTitle),
+    );
+    const introSlice =
+      firstResultsIdx > 0
+        ? paragraphs.slice(0, firstResultsIdx)
+        : paragraphs.slice(0, Math.min(8, paragraphs.length));
+
+    for (const p of introSlice) {
+      if (/\b(methods?|acknowledg|references?|data availability)\b/i.test(p.sectionTitle)) continue;
+      // Match [1], [1, 2], [1-3], or Nature-style end-of-sentence numbers like ".1,2" or "al.1–3"
+      const bracketMatches = p.text.matchAll(/\[(\d{1,3}(?:\s*[,\-–]\s*\d{1,3})*)\]/g);
+      for (const m of bracketMatches) {
+        for (const token of m[1].split(',')) {
+          const r = token.trim().match(/^(\d{1,3})\s*[–-]\s*(\d{1,3})$/);
+          if (r) {
+            const s = Number(r[1]);
+            const e = Number(r[2]);
+            if (e >= s && e - s <= 15) {
+              for (let k = s; k <= e; k++) citedNums.add(k);
+            }
+          } else if (/^\d{1,3}$/.test(token.trim())) {
+            const n = Number(token.trim());
+            if (n >= 1 && n <= 200) citedNums.add(n);
+          }
+        }
+      }
+    }
+  }
+
+  return { citedHashes, citedNums };
+}
+
+function parseReferenceMetadata(
+  li: Element,
+  index: number,
+  pageUrl: string,
+): Omit<PaperReference, 'citedInIntro'> | null {
+  const refId =
+    li.id ||
+    li.querySelector('[id^="ref" i], [id^="CR" i], [id^="bib" i]')?.getAttribute('id') ||
+    `ref-${index}`;
+
+  const textNode =
+    li.querySelector(
+      '.c-article-references__text, .ref-content, .reference-text, .citation, p',
+    ) || li;
+  const rawWithLinks = cleanText(textNode.textContent || li.textContent || '');
+  const rawText = cleanRefNoise(rawWithLinks)
+    .replace(/^(?:\[\d+\]|\d+\.)\s*/, '')
+    .trim();
+
+  if (rawText.length < 18) return null;
+
+  // Links for DOI / PMID / URL
+  let doi = '';
+  let pmid = '';
+  let url = '';
+  const anchors = Array.from(li.querySelectorAll('a[href]'));
+  for (const a of anchors) {
+    const href = toAbsoluteUrl(a.getAttribute('href'), pageUrl);
+    if (!href || href.startsWith('javascript:')) continue;
+    const doiMatch = href.match(/doi\.org\/(10\.\d{4,9}\/[^\s?#]+)/i);
+    if (doiMatch && !doi) {
+      doi = decodeURIComponent(doiMatch[1]).replace(/[.,;)]+$/, '');
+    }
+    const pmidMatch = href.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d{6,9})/i);
+    if (pmidMatch && !pmid) {
+      pmid = pmidMatch[1];
+    }
+    if (!url && /^https?:\/\//i.test(href) && !/scholar\.google/i.test(href)) {
+      url = href;
+    }
+  }
+
+  if (!doi) {
+    const textDoi = rawText.match(/\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/);
+    if (textDoi) doi = textDoi[1].replace(/[.,;)]+$/, '');
+  }
+  if (!pmid) {
+    const textPmid = rawText.match(/\bPMID[:\s]*(\d{6,9})\b/i);
+    if (textPmid) pmid = textPmid[1];
+  }
+  if (!url && doi) {
+    url = `https://doi.org/${doi}`;
+  } else if (!url && pmid) {
+    url = `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`;
+  }
+
+  // Year (prefer parenthesized year like (2022))
+  const parenYear = rawText.match(/\((19\d{2}|20\d{2})[a-z]?\)/);
+  const anyYear = rawText.match(/\b(19\d{2}|20\d{2})\b/);
+  const year = (parenYear?.[1] || anyYear?.[1] || '').trim() || undefined;
+
+  // Journal from italic tag or span
+  const italicEl = li.querySelector(
+    'i, em, .journal, .source, span[data-test="journal-title"]',
+  );
+  let journal = cleanText(italicEl?.textContent || '')
+    .replace(/[.,;:\d\s]+$/, '')
+    .trim();
+  if (journal.length > 80 || journal.length < 2) journal = '';
+
+  // First author
+  const firstComma = rawText.indexOf(',');
+  const beforeEtAl = rawText.split(/\s+et\s+al\.?/i)[0];
+  let firstAuthor = '';
+  if (firstComma > 1 && firstComma < 32) {
+    firstAuthor = rawText.slice(0, firstComma).trim();
+  } else if (beforeEtAl && beforeEtAl.length < 40) {
+    firstAuthor = beforeEtAl.trim();
+  }
+
+  // Title heuristic
+  let title = '';
+  const explicitTitle = li.querySelector('.article-title, .ref-title, cite.title');
+  if (explicitTitle) {
+    title = cleanText(explicitTitle.textContent || '').replace(/\.$/, '');
+  }
+
+  if (!title) {
+    // Handle APA/Cell style: Authors (2021). Title. Journal...
+    const afterParenYear = rawText.match(/\(\d{4}[a-z]?\)\.\s+([^.?!]{15,240})[.?!]/);
+    if (afterParenYear) {
+      title = afterParenYear[1].trim();
+    }
+  }
+
+  if (!title && journal) {
+    const jIdx = rawText.indexOf(journal);
+    if (jIdx > 20) {
+      const beforeJournal = rawText.slice(0, jIdx).replace(/[.,;\s]+$/, '');
+      // Remove author prefix before "et al." or first long period boundary after initials
+      const etAlIdx = beforeJournal.search(/\bet\s+al\.\s+/i);
+      if (etAlIdx >= 0) {
+        const afterEtAl = beforeJournal.slice(etAlIdx).replace(/^et\s+al\.\s*/i, '').trim();
+        if (afterEtAl.length >= 12) title = afterEtAl.replace(/\.$/, '').trim();
+      } else {
+        // Split by ". " where left part isn't single uppercase initials like "J."
+        const segments = beforeJournal.split(/\.\s+(?=[A-Z0-9"“‘(])/).filter((s) => s.trim().length > 12);
+        if (segments.length >= 2) {
+          title = segments[segments.length - 1].trim();
+        }
+      }
+    }
+  }
+
+  if (!title) {
+    const etAlMatch = rawText.match(/\bet\s+al\.\s+([^.?!]{18,240}?)(?:\.|\s{2,}|$)/i);
+    if (etAlMatch) {
+      title = etAlMatch[1].trim();
+    } else {
+      const sentences = rawText
+        .split(/\.\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 18 && s.length <= 240 && !/^[A-Z][a-z]+,\s+[A-Z]\.?$/.test(s));
+      title = (sentences[1] || sentences[0] || rawText.slice(0, 140)).trim();
+    }
+  }
+
+  title = title.replace(/^["“]+|["”.,;]+$/g, '').trim();
+  if (!title) title = rawText.slice(0, 120);
+
+  return {
+    index,
+    refId,
+    rawText: rawText.slice(0, 500),
+    title,
+    firstAuthor: firstAuthor || undefined,
+    journal: journal || undefined,
+    year,
+    doi: doi || undefined,
+    pmid: pmid || undefined,
+    url: url || undefined,
+  };
+}
+
+export function extractReferencesFromDocument(
+  doc: Document,
+  pageUrl: string,
+  paragraphs?: PaperParagraph[],
+): PaperReference[] {
+  const selectors = [
+    'section[data-title="References"] ol.c-article-references > li',
+    'section[aria-labelledby="Bib1"] ol.c-article-references > li',
+    'ol.c-article-references > li',
+    '#references .ref-list > li',
+    '#references ol > li',
+    'section.ref-list li.ref-cit, section.ref-list li',
+    'ol.references > li',
+    'ul.references > li',
+    '#bibliography li',
+    'ol.ltx_biblist > li.ltx_bibitem',
+    '.reference-list li',
+    'li[id^="ref-CR" i]',
+    'li[id^="bib" i]',
+  ];
+
+  let refItems: Element[] = [];
+  for (const sel of selectors) {
+    const found = Array.from(doc.querySelectorAll(sel));
+    if (found.length >= 2) {
+      refItems = found;
+      break;
+    }
+  }
+
+  if (refItems.length === 0) return [];
+
+  const { citedHashes, citedNums } = collectIntroCitedIndices(doc, paragraphs);
+  const results: PaperReference[] = [];
+  const seenText = new Set<string>();
+
+  for (let i = 0; i < refItems.length && results.length < 80; i++) {
+    const li = refItems[i];
+    const index = i + 1;
+    const parsed = parseReferenceMetadata(li, index, pageUrl);
+    if (!parsed) continue;
+    const dedupKey = parsed.rawText.slice(0, 80).toLowerCase();
+    if (seenText.has(dedupKey)) continue;
+    seenText.add(dedupKey);
+
+    const pId = parsed.refId.toLowerCase();
+    const innerRefElId = (
+      li.querySelector('[id]')?.getAttribute('id') || ''
+    ).toLowerCase();
+    const citedInIntro =
+      citedHashes.has(pId) ||
+      (innerRefElId ? citedHashes.has(innerRefElId) : false) ||
+      citedNums.has(index);
+
+    results.push({
+      ...parsed,
+      citedInIntro,
+    });
+  }
+
+  return results;
 }

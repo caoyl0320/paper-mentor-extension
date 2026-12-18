@@ -1,6 +1,11 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as XLSX from 'xlsx';
-import { PaperAttachment, ParsedAttachmentRecord, SpreadsheetSheetPreview } from '../types/paper';
+import {
+  ExtractedPaper,
+  PaperAttachment,
+  ParsedAttachmentRecord,
+  SpreadsheetSheetPreview,
+} from '../types/paper';
 
 const MAX_ATTACHMENT_BYTES = 45 * 1024 * 1024; // 45 MB guard
 const MAX_PDF_CHARS = 80000;
@@ -249,4 +254,182 @@ export async function downloadAndParseAttachment(
   }
 
   throw new Error(`暂不支持在线解析 .${att.fileType} 格式文件，请点击「↗ 打开原文件」查看。`);
+}
+
+export interface ExtractedSuppFigure {
+  id: string;
+  label: string;
+  caption: string;
+  imageUrl?: string;
+  dataUrl?: string;
+  sourceTitle: string;
+  mentionCount: number;
+}
+
+export function isSupplementaryFigureLabel(label: string, caption = ''): boolean {
+  const combined = `${label} ${caption}`.trim();
+  return /\b(?:extended\s+data|supplementary|appendix|supp\.?)\s+fig/i.test(combined) ||
+    /\bfig(?:ure)?\.?\s*s\d+\b/i.test(label);
+}
+
+function normalizeSuppKey(rawLabel: string): string {
+  const extMatch = rawLabel.match(/extended\s+data\s+fig(?:ure)?\.?\s*(\d+)/i);
+  if (extMatch) return `ext:${extMatch[1]}`;
+  const suppMatch = rawLabel.match(/(?:supplementary\s+fig(?:ure)?\.?|fig(?:ure)?\.?\s*s)\s*(\d+)/i);
+  if (suppMatch) return `supp:${suppMatch[1]}`;
+  const fallbackNum = rawLabel.match(/(\d+)/);
+  return fallbackNum ? `num:${fallbackNum[1]}` : rawLabel.toLowerCase();
+}
+
+function scanSuppMentionCounts(paper: ExtractedPaper): Map<string, number> {
+  const counts = new Map<string, number>();
+  const body = [
+    paper.abstractText || '',
+    ...(paper.paragraphs || []).map((p) => p.text),
+  ].join('\n');
+
+  const bump = (key: string) => counts.set(key, (counts.get(key) || 0) + 1);
+
+  for (const m of body.matchAll(/\bextended\s+data\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
+    bump(`ext:${m[1]}`);
+  }
+  for (const m of body.matchAll(/\bsupplementary\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
+    bump(`supp:${m[1]}`);
+  }
+  for (const m of body.matchAll(/\bfig(?:ure)?\.?\s*s(\d+)\b/gi)) {
+    bump(`supp:${m[1]}`);
+  }
+
+  return counts;
+}
+
+export async function extractKeySupplementaryFigures(
+  paper: ExtractedPaper,
+  tabId?: number | null,
+  signal?: AbortSignal,
+  maxFigures = 5,
+): Promise<ExtractedSuppFigure[]> {
+  const mentionCounts = scanSuppMentionCounts(paper);
+  const collected: ExtractedSuppFigure[] = [];
+  const seenKeys = new Set<string>();
+
+  // 1) Collect Extended Data / Supplementary Figures already scraped in HTML DOM
+  for (const fig of paper.figures || []) {
+    if (!isSupplementaryFigureLabel(fig.label, fig.caption)) continue;
+    const normKey = normalizeSuppKey(fig.label || fig.caption);
+    if (seenKeys.has(normKey)) continue;
+    seenKeys.add(normKey);
+    collected.push({
+      id: fig.id,
+      label: fig.label || 'Extended Data Fig.',
+      caption: fig.caption || fig.label,
+      imageUrl: fig.highResUrl || fig.thumbUrl,
+      sourceTitle: '网页 Extended Data / 补充附图',
+      mentionCount: mentionCounts.get(normKey) || 0,
+    });
+  }
+
+  // 2) Inspect Supplementary PDFs (render high-value pages with scale: 1.5 when Canvas is available)
+  const suppPdfs = (paper.attachments || [])
+    .filter(
+      (att) =>
+        att.category === 'supplementary' &&
+        (att.fileType === 'pdf' || /\.pdf(?:$|\?)/i.test(att.url)),
+    )
+    .slice(0, 2);
+
+  for (const att of suppPdfs) {
+    if (signal?.aborted) break;
+    if (collected.length >= maxFigures + 3) break;
+
+    let pdf: pdfjsLib.PDFDocumentProxy | null = null;
+    try {
+      const buf = await fetchAttachmentBytes(att.url, tabId, signal);
+      const loadingTask = pdfjsLib.getDocument({
+        data: new Uint8Array(buf),
+        isEvalSupported: false,
+        useSystemFonts: true,
+      });
+      pdf = await loadingTask.promise;
+
+      const inspectPages = Math.min(pdf.numPages, 24);
+      for (let pageNum = 1; pageNum <= inspectPages; pageNum++) {
+        if (signal?.aborted) break;
+        const page = await pdf.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items
+          .map((it) => ('str' in it ? it.str : ''))
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const figMatch = pageText.match(
+          /\b(?:Supplementary\s+Fig(?:ure)?\.?\s*(\d+)|Fig(?:ure)?\.?\s*S(\d+)|Extended\s+Data\s+Fig(?:ure)?\.?\s*(\d+))/i,
+        );
+        if (!figMatch) continue;
+
+        const num = figMatch[1] || figMatch[2] || figMatch[3];
+        const isExt = /extended/i.test(figMatch[0]);
+        const normKey = `${isExt ? 'ext' : 'supp'}:${num}`;
+        if (seenKeys.has(normKey)) continue;
+
+        const label = isExt ? `Extended Data Fig. ${num}` : `Supplementary Fig. ${num}`;
+        const matchIdx = figMatch.index ?? 0;
+        const captionSnippet = pageText
+          .slice(matchIdx, Math.min(pageText.length, matchIdx + 440))
+          .trim();
+
+        let dataUrl: string | undefined;
+        if (typeof document !== 'undefined') {
+          try {
+            const viewport = page.getViewport({ scale: 1.5 });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(viewport.width));
+            canvas.height = Math.max(1, Math.floor(viewport.height));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              await page.render({ canvasContext: ctx, viewport }).promise;
+              dataUrl = canvas.toDataURL('image/png');
+            }
+          } catch {
+            dataUrl = undefined;
+          }
+        }
+
+        seenKeys.add(normKey);
+        collected.push({
+          id: `supp-pdf-${normKey.replace(':', '-')}-p${pageNum}`,
+          label,
+          caption: captionSnippet,
+          dataUrl,
+          sourceTitle: `${att.title} (P.${pageNum})`,
+          mentionCount: mentionCounts.get(normKey) || 0,
+        });
+
+        if (collected.length >= maxFigures + 3) break;
+      }
+    } catch {
+      // Non-fatal: continue with already extracted figures
+    } finally {
+      if (pdf) {
+        try {
+          await pdf.destroy();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  // Sort by正文 mentionCount descending so key highlighted supplementary figures come first
+  collected.sort((a, b) => {
+    if (b.mentionCount !== a.mentionCount) return b.mentionCount - a.mentionCount;
+    const aHasImg = a.imageUrl || a.dataUrl ? 1 : 0;
+    const bHasImg = b.imageUrl || b.dataUrl ? 1 : 0;
+    return bHasImg - aHasImg;
+  });
+
+  return collected.slice(0, maxFigures);
 }

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "PaperMentor 研读导师 v0.3 · 高亮笔记与审稿附件全能版",
-  "short_name": "PaperMentor v0.3",
-  "version": "0.3.0",
-  "description": "在线看英文顶刊论文极限消化：持久化多色划线备注、透明审稿意见/附属材料PDF/原始数据Excel一键解析、语音导师伴读、逐段带读与高清图表精讲。",
+  "name": "PaperMentor 研读导师 v0.4 · 智能学术PPT与机制图全能版",
+  "short_name": "PaperMentor v0.4",
+  "version": "0.4.0",
+  "description": "在线看英文顶刊论文极限消化：一键生成高级学术PPT（含逐页演讲备注、全主图/核心附图亮点、PubMed关联背景文献综述与BioRender风机制卡通图）并导出.pptx，兼备划线笔记、审稿附件解析与语音导师。",
   "permissions": [
     "sidePanel",
     "storage",

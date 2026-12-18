@@ -314,6 +314,20 @@ if (fs.existsSync('/tmp/test_nature.html')) {
   if (!accIds.has('EMPIAR-12081') || !accIds.has('EMD-48285') || !accIds.has('9MI8') || !accIds.has('4DQY')) {
     throw new Error('Missing expected database accessions (EMPIAR-12081, EMD-48285, 9MI8, 4DQY)');
   }
+
+  console.log('=== v0.4 Nature Paper References Extraction Test ===');
+  const refs = paper1.references || [];
+  const introCitedRefs = refs.filter((r) => r.citedInIntro);
+  console.log(`Extracted references: ${refs.length} total, ${introCitedRefs.length} cited in intro`);
+  if (refs.length < 20) {
+    throw new Error(`Expected >= 20 references from Nature paper, got ${refs.length}`);
+  }
+  if (introCitedRefs.length < 2) {
+    throw new Error(`Expected >= 2 intro-cited references, got ${introCitedRefs.length}`);
+  }
+  if (!refs[0].title || !refs[0].year) {
+    throw new Error(`Expected title and year on first reference, got: ${JSON.stringify(refs[0])}`);
+  }
 }
 
 console.log('\n=== v0.3 Real PDF (Peer Review) & XLSX (Source Data) Binary Parsing Tests ===');
@@ -369,6 +383,324 @@ try {
   fs.rmSync(tmpAttPath, { force: true });
 }
 
-console.log('\nALL v0.3 PARSER, VOICE LOCATOR, HIGHLIGHTER & ATTACHMENT TESTS PASSED!');
+console.log('\n=== v0.4 PubMed Literature, BioRender Cartoon SVG & PPTX Generation Tests ===');
+const tmpLitPath = path.resolve('scripts/.tmp-literature.mjs');
+const tmpDiagPath = path.resolve('scripts/.tmp-diagram.mjs');
+const tmpPptPath = path.resolve('scripts/.tmp-ppt.mjs');
+
+await esbuild.build({
+  entryPoints: ['src/lib/literature.ts'],
+  bundle: true,
+  outfile: tmpLitPath,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+  target: ['node22'],
+});
+
+await esbuild.build({
+  entryPoints: ['src/lib/diagram.ts'],
+  bundle: true,
+  outfile: tmpDiagPath,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+  target: ['node22'],
+});
+
+await esbuild.build({
+  entryPoints: ['src/lib/ppt.ts'],
+  bundle: true,
+  outfile: tmpPptPath,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+  target: ['node22'],
+});
+
+try {
+  const { buildPubMedQueryFromPaper, parsePubMedXmlArticles } = await import(
+    pathToFileURL(tmpLitPath).href
+  );
+  const { renderMechanismCartoonSvg } = await import(pathToFileURL(tmpDiagPath).href);
+  const { buildPptxBinary } = await import(pathToFileURL(tmpPptPath).href);
+  const { default: JSZip } = await import('jszip');
+
+  // 1) Test PubMed query builder & XML parser
+  const q = buildPubMedQueryFromPaper({
+    title: 'Structural basis of PARP1 allosteric activation during chromatin remodeling',
+    abstractText: '',
+    cacheKey: 'doi:10.1038/test',
+    url: 'https://example.org',
+    hostname: 'nature.com',
+    publisher: 'Nature',
+    journal: 'Nature Communications',
+    doi: '10.1038/test',
+    authors: [],
+    publishedDate: '2026',
+    paragraphs: [],
+    figures: [],
+    attachments: [],
+    accessions: [],
+    dataAvailabilityText: '',
+    codeAvailabilityText: '',
+    peerReviewHtmlText: '',
+    references: [],
+    extractedAt: Date.now(),
+  });
+  console.log('PubMed query built:', q);
+  if (!/PARP1/i.test(q)) {
+    throw new Error(`Expected PARP1 in PubMed query, got: ${q}`);
+  }
+
+  const sampleXml = `<?xml version="1.0"?>
+  <PubmedArticleSet>
+    <PubmedArticle>
+      <MedlineCitation>
+        <PMID Version="1">38123456</PMID>
+        <Article>
+          <Journal><ISOAbbreviation>Nat Struct Mol Biol</ISOAbbreviation><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal>
+          <ArticleTitle>PARP1 bridging activates DNA damage repair.</ArticleTitle>
+          <Abstract><AbstractText>Single-molecule cryo-EM reveals PARP1 domain coupling on nucleosomes.</AbstractText></Abstract>
+          <AuthorList><Author><LastName>Zhang</LastName><Initials>Y</Initials></Author><Author><LastName>Li</LastName><Initials>M</Initials></Author></AuthorList>
+        </Article>
+      </MedlineCitation>
+      <PubmedData><ArticleIdList><ArticleId IdType="doi">10.1038/s41594-024-0001-x</ArticleId></ArticleIdList></PubmedData>
+    </PubmedArticle>
+    <PubmedArticle>
+      <MedlineCitation>
+        <PMID Version="1">37654321</PMID>
+        <Article>
+          <Journal><Title>Molecular Cell</Title><JournalIssue><PubDate><Year>2023</Year></PubDate></JournalIssue></Journal>
+          <ArticleTitle>Allosteric inhibitors trap PARP1 on chromatin breaks.</ArticleTitle>
+          <Abstract><AbstractText>HPF1 cooperates with PARP1 to direct serine ADP-ribosylation.</AbstractText></Abstract>
+          <AuthorList><Author><LastName>Smith</LastName><Initials>J</Initials></Author></AuthorList>
+        </Article>
+      </MedlineCitation>
+    </PubmedArticle>
+  </PubmedArticleSet>`;
+
+  const parsedLit = parsePubMedXmlArticles(sampleXml);
+  console.log('Parsed PubMed XML articles:', parsedLit.length, '| first DOI:', parsedLit[0]?.doi);
+  if (
+    parsedLit.length !== 2 ||
+    parsedLit[0].pmid !== '38123456' ||
+    parsedLit[0].doi !== '10.1038/s41594-024-0001-x' ||
+    parsedLit[0].authors !== 'Zhang Y et al.' ||
+    parsedLit[1].year !== '2023'
+  ) {
+    throw new Error(`PubMed XML parsing failed: ${JSON.stringify(parsedLit)}`);
+  }
+
+  // 2) Test BioRender-style SVG cartoon engine (background_hypothesis & final_working_model)
+  const bgCartoonSpec = {
+    diagramKind: 'background_hypothesis',
+    title: '背景科学问题：DNA损伤传感器如何精准切换底物',
+    subtitle: 'Known vs. Unknown Gap',
+    stages: [
+      {
+        stepNumber: 1,
+        title: '细胞膜刺激信号',
+        subtitle: 'Extracellular Cue',
+        glyph: 'cell_membrane',
+        keyEntities: ['ROS', 'DSB'],
+        outcomeBadge: '损伤触发',
+      },
+      {
+        stepNumber: 2,
+        title: '双螺旋损伤位点识别',
+        subtitle: 'DNA Lesion',
+        glyph: 'gene_dna',
+        keyEntities: ['PARP1', 'Nucleosome'],
+        outcomeBadge: '复合物招募',
+      },
+      {
+        stepNumber: 3,
+        title: '未解分子开关机制',
+        subtitle: 'Unknown Switch',
+        glyph: 'protein_complex',
+        keyEntities: ['HPF1', 'NAD+'],
+        outcomeBadge: '待解假说',
+      },
+    ],
+    bottomTakeaway: '既往研究缺乏高分辨动态构象证据来解释别构切换规律。',
+  };
+
+  const finalModelSpec = {
+    diagramKind: 'final_working_model',
+    title: 'Working Model: PARP1-HPF1 别构激活全景模型',
+    subtitle: 'Cryo-EM + Biochemical Validation',
+    stages: [
+      {
+        stepNumber: 1,
+        title: '受体与膜信号传导',
+        subtitle: 'Signal Input',
+        glyph: 'receptor_channel',
+        keyEntities: ['ATR', 'ATM'],
+        outcomeBadge: '级联启动',
+      },
+      {
+        stepNumber: 2,
+        title: '线粒体氧化应激耦合',
+        subtitle: 'Mitochondria',
+        glyph: 'mitochondria',
+        keyEntities: ['ATP', 'NAD+'],
+        outcomeBadge: '代谢供能',
+      },
+      {
+        stepNumber: 3,
+        title: '核内复合物稳态闭环',
+        subtitle: 'Nuclear Repair Loop',
+        glyph: 'pathway_arrow_cycle',
+        keyEntities: ['PARP1', 'HPF1'],
+        outcomeBadge: '精准修复',
+      },
+    ],
+    bottomTakeaway: '揭示别构域重排直接决定 Serine ADP-核糖基化催化效率。',
+  };
+
+  const svg1 = renderMechanismCartoonSvg(bgCartoonSpec, 'navy');
+  const svg2 = renderMechanismCartoonSvg(finalModelSpec, 'emerald');
+  if (
+    !svg1.startsWith('<svg') ||
+    !svg1.includes('STAGE 3') ||
+    !svg2.includes('Working Model') ||
+    !svg2.includes('核心要点')
+  ) {
+    throw new Error('Mechanism cartoon SVG rendering verification failed');
+  }
+  console.log(`Mechanism cartoon SVGs generated cleanly (${svg1.length} + ${svg2.length} chars)`);
+
+  // 3) Test full 7-slide PPTX build & unzip XML + speaker notes verification
+  const tinyPngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  const testDeck = {
+    deckTitle: 'PARP1 染色质修复全机制汇报',
+    subtitle: 'Nature Communications 2026 测试演示文稿',
+    theme: 'navy',
+    generatedAt: Date.now(),
+    relatedLiterature: parsedLit,
+    slides: [
+      {
+        slideId: 's1',
+        slideIndex: 1,
+        kind: 'cover',
+        sectionTag: '组会汇报',
+        actionTitle: 'PARP1 与核小体相互作用的结构生物学新机制',
+        subtitle: 'Nature Communications · 2026',
+        bullets: ['核心亮点：捕捉关键别构中间态构象'],
+        speakerNotes: '第一页演讲备注：欢迎大家参加本次组会文献汇报。',
+      },
+      {
+        slideId: 's2',
+        slideIndex: 2,
+        kind: 'background_literature',
+        sectionTag: '研究背景',
+        actionTitle: '领域进展与核心文献脉络梳理',
+        bullets: ['现有研究缺乏高分辨动态构象机制'],
+        literaturePoints: [
+          {
+            point: '单分子与冷冻电镜揭示核小体耦合',
+            evidenceSummary: 'PARP1 多结构域协同识别损伤位点',
+            citationLabel: '[LIT-1] Nat Struct Mol Biol (2024)',
+          },
+        ],
+        highlightCallout: '前期结构数据缺失构成了本文突破口',
+        speakerNotes: '第二页演讲备注：这一页回顾了背景文献与核心空白。',
+      },
+      {
+        slideId: 's3',
+        slideIndex: 3,
+        kind: 'background_cartoon',
+        sectionTag: '背景机制',
+        actionTitle: '科学假设与待解机制卡通模式图',
+        bullets: ['上游信号引出核心假设'],
+        diagramSpec: bgCartoonSpec,
+        speakerNotes: '第三页演讲备注：通过卡通示意图展示本文的科学假设。',
+      },
+      {
+        slideId: 's4',
+        slideIndex: 4,
+        kind: 'main_figure',
+        sectionTag: '主图 · Fig. 1',
+        actionTitle: 'Fig. 1 揭示核小体结合前后构象重排',
+        bullets: ['冷冻电镜分辨率达 3.1 Å', '突变体彻底阻断催化活性的显著下降'],
+        figureId: 'Fig1',
+        figureLabel: 'Fig. 1',
+        figureDataUrl: tinyPngDataUrl,
+        highlightCallout: '高清主图结论准确可靠',
+        speakerNotes: '第四页演讲备注：主图 Fig. 1 展示了核心结构证据。',
+      },
+      {
+        slideId: 's5',
+        slideIndex: 5,
+        kind: 'supp_figure',
+        sectionTag: '关键附图 · Extended Data Fig. 2',
+        actionTitle: 'Extended Data Fig. 2 阴性对照排除非特异性结合',
+        bullets: ['验证纯化复合物均一性'],
+        figureId: 'ext-2',
+        figureLabel: 'Extended Data Fig. 2',
+        figureDataUrl: tinyPngDataUrl,
+        highlightCallout: '附图质量控制支撑主图严谨性',
+        speakerNotes: '第五页演讲备注：这是高频引用的重要补充附图对照实验。',
+      },
+      {
+        slideId: 's6',
+        slideIndex: 6,
+        kind: 'working_model_cartoon',
+        sectionTag: 'Working Model',
+        actionTitle: '本研究确立的最终分子作用机制模式图',
+        bullets: ['形成完整因果闭环'],
+        diagramSpec: finalModelSpec,
+        speakerNotes: '第六页演讲备注：最后用 Working Model 串联全文机制链条。',
+      },
+      {
+        slideId: 's7',
+        slideIndex: 7,
+        kind: 'limitations_future',
+        sectionTag: '总结展望',
+        actionTitle: '研究局限性与组会答辩 Q&A 建议',
+        bullets: ['后续需补充体内细胞系模型功能验证'],
+        highlightCallout: '可延展至肿瘤合成致死靶向策略优化',
+        speakerNotes: '第七页演讲备注：汇报结束，欢迎老师和同学提问交流！',
+      },
+    ],
+  };
+
+  const pptxBytes = await buildPptxBinary(testDeck);
+  if (!(pptxBytes instanceof Uint8Array) || pptxBytes.byteLength < 5000) {
+    throw new Error(`Unexpected PPTX byte size: ${pptxBytes?.byteLength}`);
+  }
+
+  const zip = await JSZip.loadAsync(pptxBytes);
+  const slideFiles = Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f));
+  const noteFiles = Object.keys(zip.files).filter((f) =>
+    /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f)
+  );
+  console.log(
+    `Generated valid .pptx (${pptxBytes.byteLength} bytes): ${slideFiles.length} slides, ${noteFiles.length} speaker note files`
+  );
+
+  if (slideFiles.length !== 7 || noteFiles.length !== 7) {
+    throw new Error(`Expected 7 slides and 7 notesSlides in .pptx zip, got ${slideFiles.length}/${noteFiles.length}`);
+  }
+
+  const slide4Xml = await zip.file('ppt/slides/slide4.xml').async('string');
+  const note7Xml = await zip.file('ppt/notesSlides/notesSlide7.xml').async('string');
+  if (!slide4Xml.includes('Fig. 1 揭示核小体结合前后构象重排')) {
+    throw new Error('Slide 4 XML missing expected Chinese action title');
+  }
+  if (!note7Xml.includes('第七页演讲备注：汇报结束')) {
+    throw new Error('NotesSlide 7 XML missing expected Chinese speaker notes');
+  }
+} finally {
+  fs.rmSync(tmpLitPath, { force: true });
+  fs.rmSync(tmpDiagPath, { force: true });
+  fs.rmSync(tmpPptPath, { force: true });
+}
+
+console.log('\nALL v0.4 PARSER, LITERATURE, DIAGRAM, PPTX & NOTES TESTS PASSED!');
+
 
 

@@ -121,6 +121,7 @@ export interface ExtractedPaper {
   dataAvailabilityText: string;
   codeAvailabilityText: string;
   peerReviewHtmlText: string;
+  references: PaperReference[];
   extractedAt: number;
 }
 
@@ -167,4 +168,112 @@ export interface PaperAnalysisCache {
   voiceHistory?: VoiceChatTurn[];
   parsedAttachments?: Record<string, ParsedAttachmentRecord>;
   includeAttachmentsInQa?: boolean;
+  pptDeck?: PptDeckSpec;
+}
+
+export interface PaperReference {
+  index: number;
+  refId: string;
+  rawText: string;
+  title: string;
+  firstAuthor?: string;
+  journal?: string;
+  year?: string;
+  doi?: string;
+  pmid?: string;
+  url?: string;
+  citedInIntro: boolean;
+}
+
+export interface RelatedLiteratureItem {
+  id: string;
+  source: 'paper_ref' | 'pubmed_search';
+  title: string;
+  authors?: string;
+  journal?: string;
+  year?: string;
+  doi?: string;
+  pmid?: string;
+  url?: string;
+  abstractSnippet?: string;
+  citedInIntro?: boolean;
+  relevanceTag?: string;
+}
+
+export type BioCartoonGlyph =
+  | 'cell_membrane'
+  | 'nucleus'
+  | 'gene_dna'
+  | 'protein_complex'
+  | 'receptor_channel'
+  | 'mitochondria'
+  | 'vesicle_exosome'
+  | 'microbe_virus'
+  | 'small_molecule'
+  | 'pathway_arrow_cycle';
+
+export interface MechanismStageSpec {
+  stepNumber: number;
+  title: string;
+  subtitle: string;
+  glyph: BioCartoonGlyph;
+  highlightColor?: string;
+  keyEntities: string[];
+  outcomeBadge: string;
+}
+
+export interface MechanismDiagramSpec {
+  diagramKind: 'background_hypothesis' | 'final_working_model';
+  title: string;
+  subtitle: string;
+  stages: MechanismStageSpec[];
+  bottomTakeaway: string;
+}
+
+export type PptThemeId = 'navy' | 'emerald' | 'minimal';
+
+export type PptSlideKind =
+  | 'cover'
+  | 'background_literature'
+  | 'background_cartoon'
+  | 'research_design'
+  | 'main_figure'
+  | 'supp_figure'
+  | 'working_model_cartoon'
+  | 'limitations_future';
+
+export interface PptLiteraturePoint {
+  point: string;
+  evidenceSummary: string;
+  citationLabel: string;
+  doiOrUrl?: string;
+}
+
+export interface PptSlideSpec {
+  slideId: string;
+  slideIndex: number;
+  kind: PptSlideKind;
+  sectionTag: string;
+  actionTitle: string;
+  subtitle?: string;
+  bullets: string[];
+  highlightCallout?: string;
+  figureId?: string;
+  figureLabel?: string;
+  figureImageUrl?: string;
+  figureDataUrl?: string;
+  suppSourceTitle?: string;
+  literaturePoints?: PptLiteraturePoint[];
+  diagramSpec?: MechanismDiagramSpec;
+  speakerNotes: string;
+}
+
+export interface PptDeckSpec {
+  deckTitle: string;
+  subtitle: string;
+  theme: PptThemeId;
+  generatedAt: number;
+  relatedLiterature: RelatedLiteratureItem[];
+  slides: PptSlideSpec[];
+  totalWordCount?: number;
 }

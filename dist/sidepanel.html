@@ -33,7 +33,7 @@
         <h1 id="meta-title" class="paper-title">请在左侧打开任意英文期刊论文网页（如 Nature / Cell / PMC / ScienceDirect / PNAS）</h1>
       </div>
 
-      <!-- 7 Main Feature Tabs (Clean 2-row pill grid) -->
+      <!-- 8 Main Feature Tabs (Symmetric 4x2 pill grid) -->
       <nav class="main-tabs">
         <button type="button" class="tab-btn active" data-tab="overview">🦴 骨架</button>
         <button type="button" class="tab-btn" data-tab="paragraphs">📖 逐段</button>
@@ -41,6 +41,7 @@
         <button type="button" class="tab-btn" data-tab="voice">🎙️ 语音</button>
         <button type="button" class="tab-btn" id="tab-btn-annotations" data-tab="annotations">🖍️ 笔记</button>
         <button type="button" class="tab-btn" id="tab-btn-attachments" data-tab="attachments">📎 审稿附件</button>
+        <button type="button" class="tab-btn" id="tab-btn-ppt" data-tab="ppt">🎞️ PPT生成</button>
         <button type="button" class="tab-btn" data-tab="export">🎤 组会导出</button>
       </nav>
     </header>
@@ -204,7 +205,78 @@
         <div id="accessions-card" class="action-card hidden"></div>
       </section>
 
-      <!-- TAB 7: Lab Meeting PPT Outline, Q&A & Markdown Export -->
+      <!-- TAB 7: Academic PPT Generator, Mechanism Cartoons & .pptx Export -->
+      <section id="tab-ppt" class="tab-pane">
+        <div class="action-card">
+          <div class="section-subtitle">🎞️ 智能学术 PPT 工作台（主图 + 高频附图 + 背景文献 + 机制卡通图 + 逐页备注）</div>
+          <div class="action-card-desc">自动梳理全篇核心逻辑，抓取本文引文及 PubMed 关联背景文献，绘制 BioRender 风格机理卡通图，囊括全部主图与高频附图亮点，并生成每页专属口播讲稿与标准 .pptx 文件。</div>
+
+          <div class="ppt-theme-row">
+            <span class="ppt-theme-label">视觉主题：</span>
+            <div class="ppt-theme-pills">
+              <button type="button" class="ppt-theme-btn active" data-ppt-theme="navy">深蓝顶刊</button>
+              <button type="button" class="ppt-theme-btn" data-ppt-theme="emerald">生科青绿</button>
+              <button type="button" class="ppt-theme-btn" data-ppt-theme="minimal">极简灰白</button>
+            </div>
+          </div>
+
+          <div class="btn-row mt-8">
+            <button type="button" id="btn-generate-ppt" class="primary-btn btn-sm">✨ 一键生成完整学术 PPT</button>
+            <button type="button" id="btn-export-pptx" class="secondary-btn btn-sm" disabled>⬇️ 导出 .pptx 文件</button>
+          </div>
+
+          <div id="ppt-progress-wrap" class="ppt-progress-wrap hidden">
+            <div class="ppt-progress-track">
+              <div id="ppt-progress-bar" class="ppt-progress-fill" style="width: 0%;"></div>
+            </div>
+            <div id="ppt-progress-text" class="ppt-progress-text">准备中...</div>
+          </div>
+        </div>
+
+        <details id="ppt-literature-drawer" class="ppt-lit-drawer hidden">
+          <summary id="ppt-literature-summary">📚 已关联真实背景文献（0 篇）</summary>
+          <div id="ppt-literature-list" class="ppt-lit-list"></div>
+        </details>
+
+        <div id="ppt-preview-container" class="hidden">
+          <div class="ppt-nav-card">
+            <div class="ppt-nav-top">
+              <button type="button" id="btn-ppt-prev" class="ghost-btn btn-xs">◀ 上一页</button>
+              <span id="ppt-slide-counter" class="ppt-slide-counter">1 / 1</span>
+              <button type="button" id="btn-ppt-next" class="ghost-btn btn-xs">下一页 ▶</button>
+            </div>
+            <div id="ppt-slide-pills" class="ppt-slide-pills"></div>
+          </div>
+
+          <div id="ppt-slide-canvas" class="ppt-slide-canvas ppt-theme-navy"></div>
+
+          <div class="action-card mt-8">
+            <div class="ppt-editor-header">
+              <span class="section-subtitle" style="margin:0;">🎙️ 当前页演讲备注 (已内置于导出 .pptx 备注栏)</span>
+              <div class="ppt-tts-actions">
+                <button type="button" id="btn-ppt-tts-note" class="secondary-btn btn-xs">🔊 试听示范</button>
+                <button type="button" id="btn-ppt-tts-stop" class="ghost-btn btn-xs hidden">⏹️ 停止</button>
+              </div>
+            </div>
+            <textarea id="ppt-speaker-notes" class="ppt-notes-textarea" rows="5" placeholder="生成后可随时微调演讲备注，修改将自动保存并写入导出的 .pptx 演讲者备注栏..."></textarea>
+
+            <details class="ppt-inline-edit-drawer mt-8">
+              <summary>✏️ 微调本页标题与要点（自动同步至 .pptx）</summary>
+              <div class="ppt-inline-edit-body">
+                <label class="field-label">页面结论式标题 (Action Title)</label>
+                <input type="text" id="ppt-edit-title" class="field-input" />
+                <label class="field-label mt-6">核心要点（每行一条）</label>
+                <textarea id="ppt-edit-bullets" class="ppt-bullets-textarea" rows="4"></textarea>
+                <div class="btn-row mt-6">
+                  <button type="button" id="btn-ppt-save-slide" class="primary-btn btn-xs">💾 保存本页文字修改</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 8: Lab Meeting PPT Outline, Q&A & Markdown Export -->
       <section id="tab-export" class="tab-pane">
         <!-- Export Bar -->
         <div class="action-card">

@@ -240,5 +240,40 @@ export function exportFullPaperMarkdown(
     }
   }
 
+  if (cache.pptDeck && cache.pptDeck.slides.length > 0) {
+    parts.push(`---\n\n# 八、学术汇报 PPT 与关联背景文献摘要\n`);
+    parts.push(`> 配色风格：**${cache.pptDeck.theme}** ｜ 共 **${cache.pptDeck.slides.length}** 页幻灯片\n`);
+    if (cache.pptDeck.relatedLiterature.length > 0) {
+      parts.push(`## 关联背景文献汇总\n`);
+      for (let i = 0; i < cache.pptDeck.relatedLiterature.length; i++) {
+        const lit = cache.pptDeck.relatedLiterature[i];
+        const linkPart = lit.doi
+          ? `[DOI:${lit.doi}](https://doi.org/${lit.doi})`
+          : lit.url
+            ? `[Link](${lit.url})`
+            : '';
+        parts.push(
+          `${i + 1}. **${lit.title}** — ${lit.journal || lit.source} (${lit.year || 'N/A'}) ${linkPart} \`${lit.relevanceTag || ''}\``,
+        );
+      }
+      parts.push('');
+    }
+    parts.push(`## PPT 逐页大纲与演讲备注\n`);
+    for (const s of cache.pptDeck.slides) {
+      parts.push(`### Slide ${s.slideIndex} · [${s.sectionTag}] ${s.actionTitle}`);
+      if (s.subtitle) parts.push(`- 副标题：${s.subtitle}`);
+      for (const b of s.bullets) {
+        parts.push(`- ${b}`);
+      }
+      if (s.highlightCallout) {
+        parts.push(`- **核心亮点**：${s.highlightCallout}`);
+      }
+      if (s.speakerNotes) {
+        parts.push(`\n> 🎙️ **演讲备注**：${s.speakerNotes}`);
+      }
+      parts.push('');
+    }
+  }
+
   return parts.join('\n');
 }
