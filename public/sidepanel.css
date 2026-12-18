@@ -164,31 +164,37 @@ body {
 }
 
 .main-tabs {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 1px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-bottom: 8px;
 }
 
 .tab-btn {
-  padding: 8px 2px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
+  flex: 1 1 22%;
+  padding: 5px 4px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: var(--text-sub);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
+  text-align: center;
 }
 
 .tab-btn:hover {
+  background: #f1f5f9;
   color: var(--text);
 }
 
 .tab-btn.active {
-  color: var(--primary);
-  border-bottom-color: var(--primary);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(13, 148, 136, 0.25);
 }
 
 /* Status Banner */
@@ -1059,4 +1065,199 @@ body {
   flex-direction: column;
   gap: 4px;
 }
+
+/* ==================== TAB: ANNOTATIONS (HIGHLIGHTS & NOTES) ==================== */
+.annotations-list,
+.attachments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ann-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 11px;
+  border-left: 4px solid #eab308;
+}
+
+.ann-card.color-green { border-left-color: #10b981; }
+.ann-card.color-blue { border-left-color: #3b82f6; }
+.ann-card.color-pink { border-left-color: #ec4899; }
+
+.ann-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+}
+
+.ann-quote {
+  font-size: 12.5px;
+  color: #334155;
+  background: #f8fafc;
+  padding: 6px 8px;
+  border-radius: 6px;
+  line-height: 1.5;
+  margin-bottom: 7px;
+}
+
+.ann-note-input {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  font-family: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+  margin-bottom: 6px;
+}
+
+.ann-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* ==================== TAB: ATTACHMENTS & SOURCE DATA ==================== */
+.att-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.att-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+.att-card.cat-peer_review {
+  border-left: 4px solid #f59e0b;
+}
+
+.att-card.cat-source_data {
+  border-left: 4px solid #10b981;
+}
+
+.att-card.cat-supplementary,
+.att-card.cat-reporting_summary {
+  border-left: 4px solid #3b82f6;
+}
+
+.att-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.badge-amber {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.badge-blue {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.att-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 7px;
+  line-height: 1.4;
+}
+
+.att-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.att-actions a.mini-btn {
+  text-decoration: none;
+}
+
+.att-preview-box {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+}
+
+.att-raw-pre {
+  max-height: 220px;
+  overflow: auto;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #334155;
+}
+
+.sheet-table-wrap {
+  max-height: 230px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  margin-top: 6px;
+}
+
+.sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  background: #ffffff;
+}
+
+.sheet-table th,
+.sheet-table td {
+  border: 1px solid #e2e8f0;
+  padding: 4px 6px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-table tr:first-child td {
+  background: #f1f5f9;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.accession-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.accession-chip:hover {
+  background: #ccfbf1;
+}
+
 

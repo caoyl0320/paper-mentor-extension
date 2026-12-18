@@ -1,7 +1,30 @@
 import { extractPaperFromDocument } from './parsers';
-import { PaperFigure, ParagraphAnalysis, ReadingContext } from '../types/paper';
+import {
+  HighlightColor,
+  PaperFigure,
+  PaperHighlightNote,
+  PaperParagraph,
+  ParagraphAnalysis,
+  ReadingContext,
+} from '../types/paper';
+import {
+  applyHighlightToDom,
+  removeHighlightFromDom,
+  restoreAllHighlightsToDom,
+  serializeRangeToHighlight,
+} from './highlighter';
+import {
+  deletePaperAnnotation,
+  getAnnotationsStorageKey,
+  loadPaperAnnotations,
+  upsertPaperAnnotation,
+} from '../lib/storage';
 
 const cachedFiguresMap = new Map<string, PaperFigure>();
+let currentPaperCacheKey = '';
+let currentPaperParagraphs: PaperParagraph[] = [];
+let currentAnnotations: PaperHighlightNote[] = [];
+let pendingSelectionRange: Range | null = null;
 
 const ACADEMIC_HOSTS = [
   'nature.com',
@@ -165,16 +188,31 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+async function syncHighlightsOnPage(cacheKey: string) {
+  if (!cacheKey) return;
+  try {
+    currentAnnotations = await loadPaperAnnotations(cacheKey);
+    restoreAllHighlightsToDom(currentAnnotations, document);
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+}
+
 function enhancePageFiguresAndFloatingPill() {
   if (!isLikelyAcademicPaperPage()) return;
 
   const paper = extractPaperFromDocument(document, location.href);
   if (paper.paragraphs.length < 3 && paper.figures.length === 0) return;
 
+  currentPaperCacheKey = paper.cacheKey;
+  currentPaperParagraphs = paper.paragraphs;
   cachedFiguresMap.clear();
   for (const f of paper.figures) {
     cachedFiguresMap.set(f.id, f);
   }
+
+  // Restore saved highlights & notes automatically on page open
+  syncHighlightsOnPage(paper.cacheKey);
 
   // 1. Floating bottom-right quick launcher dock (Main + Voice Mentor shortcut)
   if (!document.getElementById('pm-floating-dock')) {
@@ -194,7 +232,8 @@ function enhancePageFiguresAndFloatingPill() {
     const pill = document.createElement('button');
     pill.id = 'pm-floating-launcher';
     pill.type = 'button';
-    pill.innerHTML = `<span>🧬 AI 论文导师精读</span><small>${paper.figures.length} 图 · ${paper.paragraphs.length} 段</small>`;
+    const attPart = paper.attachments.length > 0 ? ` · ${paper.attachments.length} 附件` : '';
+    pill.innerHTML = `<span>🧬 AI 论文导师精读</span><small>${paper.figures.length} 图 · ${paper.paragraphs.length} 段${attPart}</small>`;
     pill.addEventListener('click', () => {
       chrome.runtime.sendMessage({ type: 'OPEN_SIDE_PANEL' }).catch(() => {});
     });
@@ -401,10 +440,298 @@ function locateAndSpotlightTargets(payload: {
   }
 }
 
+function hideSelectionToolbar() {
+  document.getElementById('pm-selection-toolbar')?.remove();
+}
+
+function closeHighlightEditor() {
+  document.getElementById('pm-highlight-editor')?.remove();
+}
+
+function ensurePaperContextInitialized() {
+  if (currentPaperCacheKey) return;
+  const paper = extractPaperFromDocument(document, location.href);
+  currentPaperCacheKey = paper.cacheKey;
+  currentPaperParagraphs = paper.paragraphs;
+}
+
+async function createAndSaveHighlightFromPending(color: HighlightColor, openNoteEditor: boolean) {
+  if (!pendingSelectionRange) return;
+  ensurePaperContextInitialized();
+  if (!currentPaperCacheKey) return;
+
+  const noteItem = serializeRangeToHighlight(pendingSelectionRange, document, {
+    cacheKey: currentPaperCacheKey,
+    color,
+    note: '',
+    paragraphs: currentPaperParagraphs,
+  });
+
+  pendingSelectionRange = null;
+  window.getSelection()?.removeAllRanges();
+  hideSelectionToolbar();
+
+  if (!noteItem) return;
+
+  applyHighlightToDom(noteItem, document);
+  currentAnnotations = await upsertPaperAnnotation(currentPaperCacheKey, noteItem);
+
+  if (openNoteEditor) {
+    const markEl = document.querySelector(
+      `mark.pm-user-highlight[data-hl-id="${CSS.escape(noteItem.id)}"]`
+    ) as HTMLElement | null;
+    if (markEl) {
+      openHighlightEditorPopover(noteItem, markEl);
+    }
+  }
+}
+
+function openHighlightEditorPopover(item: PaperHighlightNote, anchorEl: HTMLElement) {
+  closeHighlightEditor();
+  hideSelectionToolbar();
+
+  const rect = anchorEl.getBoundingClientRect();
+  const top = Math.min(window.innerHeight - 230, Math.max(12, rect.bottom + 8));
+  const left = Math.min(window.innerWidth - 320, Math.max(12, rect.left));
+
+  const editor = document.createElement('div');
+  editor.id = 'pm-highlight-editor';
+  editor.setAttribute('data-paper-mentor-injected', 'true');
+  editor.style.top = `${top}px`;
+  editor.style.left = `${left}px`;
+
+  let selectedColor: HighlightColor = item.color;
+  const colors: Array<{ key: HighlightColor; label: string; dot: string }> = [
+    { key: 'yellow', label: '重点', dot: '🟡' },
+    { key: 'green', label: '实验', dot: '🟢' },
+    { key: 'blue', label: '机制', dot: '🔵' },
+    { key: 'pink', label: '疑问', dot: '🩷' },
+  ];
+
+  editor.innerHTML = `
+    <div class="pm-ed-head">
+      <span class="pm-ed-title">📝 划词备注 ${item.paragraphIndex ? `· P${item.paragraphIndex}` : ''}</span>
+      <div class="pm-ed-colors">
+        ${colors
+          .map(
+            (c) =>
+              `<button type="button" class="pm-ed-color-btn ${c.key === selectedColor ? 'active' : ''}" data-ed-color="${c.key}" title="${c.label}">${c.dot}</button>`
+          )
+          .join('')}
+      </div>
+      <button type="button" class="pm-ed-close" title="关闭">✕</button>
+    </div>
+    <div class="pm-ed-quote">“${escapeHtml(item.exact.slice(0, 110))}${item.exact.length > 110 ? '…' : ''}”</div>
+    <textarea class="pm-ed-textarea" rows="3" placeholder="写下你的实验思考、思路拆解或疑问（自动持久保存，下次打开论文仍保留）...">${escapeHtml(item.note)}</textarea>
+    <div class="pm-ed-actions">
+      <button type="button" class="pm-ed-btn pm-ed-del">🗑️ 删除</button>
+      <button type="button" class="pm-ed-btn pm-ed-ask">🎙️ 问导师</button>
+      <button type="button" class="pm-ed-btn pm-ed-save">💾 保存备注</button>
+    </div>
+  `;
+
+  document.body.appendChild(editor);
+
+  const textarea = editor.querySelector('.pm-ed-textarea') as HTMLTextAreaElement;
+  textarea.focus();
+
+  editor.querySelector('.pm-ed-close')?.addEventListener('click', closeHighlightEditor);
+
+  editor.querySelectorAll('[data-ed-color]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedColor = (btn.getAttribute('data-ed-color') as HighlightColor) || 'yellow';
+      editor.querySelectorAll('[data-ed-color]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-ed-color') === selectedColor);
+      });
+    });
+  });
+
+  editor.querySelector('.pm-ed-save')?.addEventListener('click', async () => {
+    const updated: PaperHighlightNote = {
+      ...item,
+      color: selectedColor,
+      note: textarea.value.trim(),
+      updatedAt: Date.now(),
+    };
+    applyHighlightToDom(updated, document);
+    currentAnnotations = await upsertPaperAnnotation(currentPaperCacheKey || item.cacheKey, updated);
+    closeHighlightEditor();
+  });
+
+  editor.querySelector('.pm-ed-del')?.addEventListener('click', async () => {
+    removeHighlightFromDom(item.id, document);
+    currentAnnotations = await deletePaperAnnotation(currentPaperCacheKey || item.cacheKey, item.id);
+    closeHighlightEditor();
+  });
+
+  editor.querySelector('.pm-ed-ask')?.addEventListener('click', () => {
+    const noteCtx = textarea.value.trim();
+    const prompt = noteCtx
+      ? `请帮我结合上下文解释原文这句话：“${item.exact}”（我的笔记困惑：${noteCtx}）`
+      : `请帮我结合原文定位解释这句话：“${item.exact}”`;
+    chrome.runtime
+      .sendMessage({ type: 'OPEN_SIDE_PANEL', targetTab: 'voice', askText: prompt })
+      .catch(() => {});
+    closeHighlightEditor();
+  });
+}
+
+function showSelectionToolbar(range: Range) {
+  hideSelectionToolbar();
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return;
+
+  const top = Math.max(8, rect.top - 46);
+  const left = Math.min(window.innerWidth - 270, Math.max(10, rect.left + rect.width / 2 - 125));
+
+  const bar = document.createElement('div');
+  bar.id = 'pm-selection-toolbar';
+  bar.setAttribute('data-paper-mentor-injected', 'true');
+  bar.style.top = `${top}px`;
+  bar.style.left = `${left}px`;
+
+  bar.innerHTML = `
+    <button type="button" class="pm-sel-color" data-hl-color="yellow" title="黄色高亮（重点结论）">🟡</button>
+    <button type="button" class="pm-sel-color" data-hl-color="green" title="绿色高亮（实验/数据）">🟢</button>
+    <button type="button" class="pm-sel-color" data-hl-color="blue" title="蓝色高亮（机制/术语）">🔵</button>
+    <button type="button" class="pm-sel-color" data-hl-color="pink" title="粉色高亮（疑问/启发）">🩷</button>
+    <span class="pm-sel-sep"></span>
+    <button type="button" class="pm-sel-action" data-hl-act="note">📝 备注</button>
+    <button type="button" class="pm-sel-action pm-sel-ask" data-hl-act="ask">🎙️ 问导师</button>
+  `;
+
+  bar.addEventListener('mousedown', (e) => {
+    // Prevent losing window selection before click fires
+    e.preventDefault();
+  });
+
+  bar.querySelectorAll('[data-hl-color]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const color = (btn.getAttribute('data-hl-color') as HighlightColor) || 'yellow';
+      createAndSaveHighlightFromPending(color, false);
+    });
+  });
+
+  bar.querySelector('[data-hl-act="note"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    createAndSaveHighlightFromPending('yellow', true);
+  });
+
+  bar.querySelector('[data-hl-act="ask"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const txt = pendingSelectionRange?.toString().trim() || '';
+    hideSelectionToolbar();
+    if (txt) {
+      chrome.runtime
+        .sendMessage({
+          type: 'OPEN_SIDE_PANEL',
+          targetTab: 'voice',
+          askText: `请帮我讲讲原文中这句话：“${txt.slice(0, 500)}”`,
+        })
+        .catch(() => {});
+    }
+  });
+
+  document.body.appendChild(bar);
+}
+
+function setupHighlightInteractions() {
+  document.addEventListener('mouseup', (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-paper-mentor-injected]')) return;
+    if (target?.closest('input, textarea, select')) return;
+    if (!isLikelyAcademicPaperPage()) return;
+
+    window.setTimeout(() => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        hideSelectionToolbar();
+        return;
+      }
+      const txt = sel.toString().trim();
+      if (txt.length < 2) {
+        hideSelectionToolbar();
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startEl =
+        range.startContainer.nodeType === 1
+          ? (range.startContainer as Element)
+          : range.startContainer.parentElement;
+      if (startEl?.closest('[data-paper-mentor-injected]')) return;
+
+      pendingSelectionRange = range.cloneRange();
+      showSelectionToolbar(range);
+    }, 15);
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest('#pm-selection-toolbar')) {
+      hideSelectionToolbar();
+    }
+    if (!target?.closest('#pm-highlight-editor') && !target?.closest('.pm-user-highlight') && !target?.closest('.pm-hl-note-pill')) {
+      closeHighlightEditor();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement | null;
+    const markEl = target?.closest('.pm-user-highlight') as HTMLElement | null;
+    const pillEl = target?.closest('.pm-hl-note-pill') as HTMLElement | null;
+    const hlId = markEl?.getAttribute('data-hl-id') || pillEl?.getAttribute('data-hl-note-for');
+    if (!hlId) return;
+
+    // Only open popover if user isn't currently dragging a new selection
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 1) return;
+
+    const item = currentAnnotations.find((a) => a.id === hlId);
+    if (item && (markEl || pillEl)) {
+      e.preventDefault();
+      e.stopPropagation();
+      openHighlightEditorPopover(item, (markEl || pillEl)!);
+    }
+  });
+
+  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local' || !currentPaperCacheKey) return;
+      const key = getAnnotationsStorageKey(currentPaperCacheKey);
+      if (!changes[key]) return;
+      const nextList: PaperHighlightNote[] = Array.isArray(changes[key].newValue)
+        ? changes[key].newValue
+        : [];
+      const nextIds = new Set(nextList.map((n) => n.id));
+      for (const oldItem of currentAnnotations) {
+        if (!nextIds.has(oldItem.id)) {
+          removeHighlightFromDom(oldItem.id, document);
+        }
+      }
+      currentAnnotations = nextList;
+      restoreAllHighlightsToDom(currentAnnotations, document);
+    });
+  }
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === 'EXTRACT_PAPER') {
     try {
       const paper = extractPaperFromDocument(document, location.href);
+      currentPaperCacheKey = paper.cacheKey;
+      currentPaperParagraphs = paper.paragraphs;
       cachedFiguresMap.clear();
       for (const f of paper.figures) cachedFiguresMap.set(f.id, f);
       enhancePageFiguresAndFloatingPill();
@@ -429,6 +756,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === 'CLEAR_SPOTLIGHT') {
     clearVoiceSpotlight();
     sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message?.type === 'SCROLL_TO_HIGHLIGHT') {
+    const found = scrollAndHighlightElement(
+      `mark.pm-user-highlight[data-hl-id="${CSS.escape(message.highlightId)}"]`
+    );
+    sendResponse({ ok: found });
+    return true;
+  }
+
+  if (message?.type === 'FETCH_ATTACHMENT_BASE64') {
+    fetch(message.url, { credentials: 'include' })
+      .then((resp) => {
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return resp.arrayBuffer();
+      })
+      .then((buf) => {
+        sendResponse({ ok: true, base64: arrayBufferToBase64(buf) });
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, error: String(err) });
+      });
     return true;
   }
 
@@ -477,7 +827,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return false;
 });
 
-// Auto-enhance figures and floating pill after page load
+setupHighlightInteractions();
+
+// Auto-enhance figures, restore highlights, and inject floating dock after page load
 setTimeout(() => {
   try {
     enhancePageFiguresAndFloatingPill();
@@ -485,3 +837,12 @@ setTimeout(() => {
     // Non-fatal on dynamic pages
   }
 }, 900);
+
+// Second pass for SPA journals (e.g. ScienceDirect / Cell) that hydrate article DOM asynchronously
+setTimeout(() => {
+  try {
+    enhancePageFiguresAndFloatingPill();
+  } catch {
+    // Non-fatal
+  }
+}, 2500);

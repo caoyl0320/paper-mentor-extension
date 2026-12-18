@@ -1,8 +1,13 @@
 import {
+  AttachmentCategory,
   ExtractedPaper,
+  HighlightColor,
   LlmSettings,
   PaperAnalysisCache,
+  PaperAttachment,
+  PaperHighlightNote,
   PaperParagraph,
+  ParsedAttachmentRecord,
   ProviderId,
   ReadingContext,
   VoiceChatTurn,
@@ -10,19 +15,25 @@ import {
 import {
   clearPaperCache,
   DEFAULT_SETTINGS,
+  deletePaperAnnotation,
+  getAnnotationsStorageKey,
+  loadPaperAnnotations,
   loadPaperCache,
   loadSettings,
   PROVIDER_PRESETS,
   savePaperCache,
   saveSettings,
+  upsertPaperAnnotation,
 } from '../lib/storage';
 import { fetchImageAsDataUrl, streamLlmCompletion, testApiConnection } from '../lib/llm';
 import {
+  buildAttachmentAnalysisMessages,
   buildChatQaMessages,
   buildFigureExplainMessages,
   buildLabMeetingMessages,
   buildOverviewMessages,
   buildParagraphBatchMessages,
+  buildSupplementalContextDigest,
   buildVoiceMentorMessages,
   parseParagraphBatchResponse,
 } from '../lib/prompts';
@@ -34,15 +45,27 @@ import {
   StreamingTtsSpeaker,
   VoiceRecognizer,
 } from '../lib/voice';
+import { downloadAndParseAttachment } from '../lib/attachments';
 
 let currentTabId: number | null = null;
 let currentPaper: ExtractedPaper | null = null;
 let currentCache: PaperAnalysisCache | null = null;
+let currentAnnotations: PaperHighlightNote[] = [];
 let currentSettings: LlmSettings = { ...DEFAULT_SETTINGS };
 
-let activeTabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'export' = 'overview';
+let activeTabName:
+  | 'overview'
+  | 'paragraphs'
+  | 'figures'
+  | 'voice'
+  | 'annotations'
+  | 'attachments'
+  | 'export' = 'overview';
 let selectedSectionFilter = 'core';
 let selectedFigureId: string | null = null;
+let selectedHighlightColorFilter: 'all' | HighlightColor = 'all';
+const expandedAttachmentIds = new Set<string>();
+const selectedSheetByAttachment = new Map<string, number>();
 let currentZoomPercent = 100;
 let activeAbortController: AbortController | null = null;
 let isGenerating = false;
@@ -114,7 +137,9 @@ function ensureApiKeyOrOpenSettings(): boolean {
   return true;
 }
 
-function switchTab(tabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'export') {
+function switchTab(
+  tabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'annotations' | 'attachments' | 'export'
+) {
   activeTabName = tabName;
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
@@ -136,6 +161,18 @@ function switchTab(tabName: 'overview' | 'paragraphs' | 'figures' | 'voice' | 'e
         syncReadingGazeContext();
       }
     }, 2500);
+  }
+}
+
+function updateTabBadges() {
+  const annBtn = document.getElementById('tab-btn-annotations');
+  if (annBtn) {
+    annBtn.textContent = currentAnnotations.length > 0 ? `🖍️ 笔记(${currentAnnotations.length})` : '🖍️ 笔记';
+  }
+  const attBtn = document.getElementById('tab-btn-attachments');
+  if (attBtn) {
+    const cnt = currentPaper?.attachments?.length || 0;
+    attBtn.textContent = cnt > 0 ? `📎 附件(${cnt})` : '📎 审稿附件';
   }
 }
 
@@ -174,6 +211,18 @@ async function sendMessageToActiveTab<T = unknown>(payload: Record<string, unkno
   }
 }
 
+function handleAskMentorPrompt(text: string) {
+  switchTab('voice');
+  const inputEl = document.getElementById('voice-input') as HTMLTextAreaElement | null;
+  if (inputEl) inputEl.value = text;
+  if (currentSettings.apiKey.trim() && !isGenerating) {
+    handleVoiceQuestionSubmit(text, false);
+  } else if (!currentSettings.apiKey.trim()) {
+    openSettingsModal();
+    showBanner('请先配置 API Key，配置后即可直接解答该句疑问！', { error: true });
+  }
+}
+
 async function refreshPaperFromActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !tab.url || /^(chrome|edge|about|chrome-extension):/.test(tab.url)) {
@@ -194,10 +243,23 @@ async function refreshPaperFromActiveTab() {
     return;
   }
 
-  currentPaper = resp.paper;
+  currentPaper = {
+    ...resp.paper,
+    attachments: resp.paper.attachments || [],
+    accessions: resp.paper.accessions || [],
+    dataAvailabilityText: resp.paper.dataAvailabilityText || '',
+    codeAvailabilityText: resp.paper.codeAvailabilityText || '',
+    peerReviewHtmlText: resp.paper.peerReviewHtmlText || '',
+  };
+
   const existingCache = await loadPaperCache(currentPaper.cacheKey);
   currentCache = existingCache
-    ? { ...existingCache, voiceHistory: existingCache.voiceHistory || [] }
+    ? {
+        ...existingCache,
+        voiceHistory: existingCache.voiceHistory || [],
+        parsedAttachments: existingCache.parsedAttachments || {},
+        includeAttachmentsInQa: existingCache.includeAttachmentsInQa ?? true,
+      }
     : {
         cacheKey: currentPaper.cacheKey,
         title: currentPaper.title,
@@ -208,7 +270,11 @@ async function refreshPaperFromActiveTab() {
         figures: {},
         chatHistory: [],
         voiceHistory: [],
+        parsedAttachments: {},
+        includeAttachmentsInQa: true,
       };
+
+  currentAnnotations = await loadPaperAnnotations(currentPaper.cacheKey);
 
   if (
     !selectedFigureId ||
@@ -222,17 +288,22 @@ async function refreshPaperFromActiveTab() {
     syncReadingGazeContext();
   }
 
-  // Check if user clicked "AI 逐子图精讲" or "语音问导师" inside the webpage
+  // Check if user clicked "AI 逐子图精讲" / "语音问导师" / "问导师" inside the webpage
   try {
     const sess = await chrome.storage.session?.get([
       'pendingFocusFigureId',
       'pendingTargetTab',
+      'pendingAskText',
       'pendingFocusTimestamp',
     ]);
     const isFresh = Date.now() - Number(sess?.pendingFocusTimestamp || 0) < 15000;
     if (isFresh && sess?.pendingFocusFigureId) {
       await chrome.storage.session.remove(['pendingFocusFigureId', 'pendingFocusTimestamp']);
       focusAndAnalyzeFigure(String(sess.pendingFocusFigureId));
+    } else if (isFresh && sess?.pendingAskText) {
+      const askTxt = String(sess.pendingAskText);
+      await chrome.storage.session.remove(['pendingAskText', 'pendingTargetTab', 'pendingFocusTimestamp']);
+      handleAskMentorPrompt(askTxt);
     } else if (isFresh && sess?.pendingTargetTab) {
       const targetTab = String(sess.pendingTargetTab) as typeof activeTabName;
       await chrome.storage.session.remove(['pendingTargetTab', 'pendingFocusTimestamp']);
@@ -247,14 +318,18 @@ function renderAllViews() {
   if (!currentPaper || !currentCache) return;
 
   const coreCount = currentPaper.paragraphs.filter((p) => p.sectionCategory !== 'methods').length;
+  const attCount = currentPaper.attachments.length;
   $('meta-journal').textContent = currentPaper.journal || currentPaper.publisher;
-  $('meta-stats').textContent = `${coreCount} 核心段 (共${currentPaper.paragraphs.length}段) · ${currentPaper.figures.length} 张图`;
+  $('meta-stats').textContent = `${coreCount} 核心段 · ${currentPaper.figures.length} 图${attCount > 0 ? ` · ${attCount} 附件` : ''}`;
   $('meta-title').textContent = currentPaper.title || '未命名学术页面';
 
+  updateTabBadges();
   renderOverviewPane();
   renderParagraphsPane();
   renderFiguresPane();
   renderVoicePane();
+  renderAnnotationsPane();
+  renderAttachmentsPane();
   renderExportAndLabPane();
 }
 
@@ -1002,6 +1077,7 @@ async function handleVoiceQuestionSubmit(rawQuestion: string, viaVoice: boolean)
   let hasTriggeredLocate = false;
 
   try {
+    const supplementalDigest = buildSupplementalContextDigest(currentPaper, currentCache, question);
     const rawReply = await streamLlmCompletion({
       settings: currentSettings,
       messages: buildVoiceMentorMessages(
@@ -1009,7 +1085,8 @@ async function handleVoiceQuestionSubmit(rawQuestion: string, viaVoice: boolean)
         question,
         prevHistory,
         gazeCtx,
-        matchedParas
+        matchedParas,
+        supplementalDigest
       ),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -1209,7 +1286,408 @@ function initVoiceMentorControls() {
   });
 }
 
-/* ==================== TAB 5: LAB MEETING, CHAT & EXPORT ==================== */
+/* ==================== TAB 5: PERSISTENT HIGHLIGHTS & NOTES ==================== */
+function renderAnnotationsPane() {
+  const listEl = document.getElementById('annotations-list');
+  if (!listEl) return;
+
+  updateTabBadges();
+
+  const colorInfo: Record<HighlightColor, { label: string; dot: string }> = {
+    yellow: { label: '重点结论', dot: '🟡' },
+    green: { label: '实验/数据', dot: '🟢' },
+    blue: { label: '机制/术语', dot: '🔵' },
+    pink: { label: '疑问/启发', dot: '🩷' },
+  };
+
+  const filtered =
+    selectedHighlightColorFilter === 'all'
+      ? currentAnnotations
+      : currentAnnotations.filter((a) => a.color === selectedHighlightColorFilter);
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-hint">
+        暂无${selectedHighlightColorFilter === 'all' ? '' : '该颜色的'}网页划线或备注。<br/><br/>
+        💡 <b>用法：</b>直接在左侧英文论文中拖选任意一句话，在弹出的浮窗上点颜色圆点或「📝 备注」即可永久保存，下次再打开这篇论文自动显示！
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .slice()
+    .sort((a, b) => (a.paragraphIndex || 9999) - (b.paragraphIndex || 9999) || a.startOffset - b.startOffset)
+    .map((ann) => {
+      const ci = colorInfo[ann.color] || colorInfo.yellow;
+      const locText = ann.paragraphIndex
+        ? `P${ann.paragraphIndex}${ann.sectionTitle ? ' · ' + ann.sectionTitle : ''}`
+        : ann.sectionTitle || '正文位置';
+
+      return `
+        <div class="ann-card color-${ann.color}">
+          <div class="ann-card-head">
+            <span class="badge badge-slate">${ci.dot} ${ci.label} · ${escapeHtml(locText)}</span>
+            <span style="color:#94a3b8;">${new Date(ann.updatedAt).toLocaleDateString('zh-CN')}</span>
+          </div>
+          <div class="ann-quote">“${escapeHtml(ann.exact)}”</div>
+          <textarea class="ann-note-input" rows="2" data-ann-input="${escapeHtml(ann.id)}" placeholder="在此补充或修改你的研读备注...">${escapeHtml(ann.note)}</textarea>
+          <div class="ann-actions">
+            <button type="button" class="mini-btn" data-ann-locate="${escapeHtml(ann.id)}">📍 网页定位</button>
+            <button type="button" class="mini-btn" data-ann-ask="${escapeHtml(ann.id)}">🎙️ 问导师</button>
+            <button type="button" class="mini-btn primary" data-ann-save="${escapeHtml(ann.id)}">💾 保存备注</button>
+            <button type="button" class="mini-btn" style="color:#dc2626;margin-left:auto;" data-ann-del="${escapeHtml(ann.id)}">🗑️</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('[data-ann-locate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-ann-locate');
+      if (id) sendMessageToActiveTab({ type: 'SCROLL_TO_HIGHLIGHT', highlightId: id });
+    });
+  });
+
+  listEl.querySelectorAll('[data-ann-save]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!currentPaper) return;
+      const id = btn.getAttribute('data-ann-save');
+      const target = currentAnnotations.find((a) => a.id === id);
+      const textarea = listEl.querySelector(
+        `[data-ann-input="${CSS.escape(id || '')}"]`
+      ) as HTMLTextAreaElement | null;
+      if (!target || !textarea) return;
+      const updated: PaperHighlightNote = {
+        ...target,
+        note: textarea.value.trim(),
+        updatedAt: Date.now(),
+      };
+      currentAnnotations = await upsertPaperAnnotation(currentPaper.cacheKey, updated);
+      renderAnnotationsPane();
+      showBanner('💾 备注已保存，并已同步到左侧论文气泡！');
+    });
+  });
+
+  listEl.querySelectorAll('[data-ann-del]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!currentPaper) return;
+      const id = btn.getAttribute('data-ann-del');
+      if (!id) return;
+      currentAnnotations = await deletePaperAnnotation(currentPaper.cacheKey, id);
+      renderAnnotationsPane();
+      showBanner('🗑️ 已删除该条划线与备注。');
+    });
+  });
+
+  listEl.querySelectorAll('[data-ann-ask]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-ann-ask');
+      const target = currentAnnotations.find((a) => a.id === id);
+      if (!target) return;
+      const textarea = listEl.querySelector(
+        `[data-ann-input="${CSS.escape(id || '')}"]`
+      ) as HTMLTextAreaElement | null;
+      const noteText = textarea?.value.trim() || target.note;
+      const prompt = noteText
+        ? `请结合全文帮我理解我划线的这句话：“${target.exact}”（我的备注/疑问：${noteText}）`
+        : `请结合全文帮我讲解我划线的这句话：“${target.exact}”`;
+      handleAskMentorPrompt(prompt);
+    });
+  });
+}
+
+/* ==================== TAB 6: PEER REVIEW, SUPPLEMENTARY & SOURCE DATA ==================== */
+function renderSpreadsheetPreviewHtml(attId: string, parsed: ParsedAttachmentRecord): string {
+  const sheets = parsed.sheets || [];
+  if (sheets.length === 0) {
+    return `<pre class="att-raw-pre">${escapeHtml(parsed.extractedText)}</pre>`;
+  }
+
+  const activeIdx = Math.min(selectedSheetByAttachment.get(attId) ?? 0, sheets.length - 1);
+  const activeSheet = sheets[activeIdx];
+
+  const tabsHtml = sheets
+    .map(
+      (s, idx) =>
+        `<button type="button" class="chip ${idx === activeIdx ? 'active' : ''}" data-att-sheet="${escapeHtml(attId)}" data-sheet-idx="${idx}">${escapeHtml(s.name)} (${s.totalRows}行)</button>`
+    )
+    .join('');
+
+  const rowsHtml = activeSheet.previewRows
+    .map(
+      (row) =>
+        `<tr>${row.map((cell) => `<td title="${escapeHtml(cell)}">${escapeHtml(cell)}</td>`).join('')}</tr>`
+    )
+    .join('');
+
+  return `
+    <div class="chip-row" style="margin-bottom:6px;">${tabsHtml}</div>
+    <div style="font-size:11px;color:#64748b;">当前 Sheet「${escapeHtml(activeSheet.name)}」共 ${activeSheet.totalRows} 行 × ${activeSheet.totalCols} 列（预览前 ${activeSheet.previewRows.length} 行）</div>
+    <div class="sheet-table-wrap">
+      <table class="sheet-table">${rowsHtml}</table>
+    </div>
+  `;
+}
+
+function renderAttachmentsPane() {
+  const listEl = document.getElementById('attachments-list');
+  const badgeEl = document.getElementById('attachments-summary-badge');
+  const accCard = document.getElementById('accessions-card');
+  const qaChk = document.getElementById('chk-include-att-qa') as HTMLInputElement | null;
+  if (!listEl || !badgeEl || !accCard || !currentPaper || !currentCache) return;
+
+  updateTabBadges();
+  if (qaChk) {
+    qaChk.checked = currentCache.includeAttachmentsInQa !== false;
+  }
+
+  const atts = currentPaper.attachments || [];
+  const accs = currentPaper.accessions || [];
+  const parsedMap = currentCache.parsedAttachments || {};
+
+  const prCount = atts.filter((a) => a.category === 'peer_review').length;
+  const sdCount = atts.filter((a) => a.category === 'source_data').length;
+  const siCount = atts.filter((a) => a.category === 'supplementary' || a.category === 'reporting_summary').length;
+
+  badgeEl.textContent =
+    atts.length > 0
+      ? `已探测 ${atts.length} 项：审稿 ${prCount} · 原始数据 ${sdCount} · 附属 ${siCount}`
+      : '本页未发现可下载附件直链';
+
+  const catMeta: Record<AttachmentCategory, { label: string; badgeClass: string }> = {
+    peer_review: { label: '🔥 透明审稿意见', badgeClass: 'badge-amber' },
+    source_data: { label: '📊 原始实验数据', badgeClass: 'badge-teal' },
+    reporting_summary: { label: '📋 报告清单', badgeClass: 'badge-blue' },
+    supplementary: { label: '📎 附属材料', badgeClass: 'badge-blue' },
+    media: { label: '🎬 实验视频', badgeClass: 'badge-slate' },
+    code_data_repo: { label: '💻 代码/数据仓库', badgeClass: 'badge-slate' },
+  };
+
+  if (atts.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-hint">
+        当前论文网页暂未探测到附属 PDF / Excel / 审稿意见直链。<br/>
+        （提示：部分期刊把附属文件折叠在页尾，可向下滚动网页确认，或查看下方 Data Availability 数据库索引。）
+      </div>
+    `;
+  } else {
+    listEl.innerHTML = atts
+      .map((att) => {
+        const cm = catMeta[att.category] || catMeta.supplementary;
+        const parsed = parsedMap[att.id];
+        const isExpanded = expandedAttachmentIds.has(att.id);
+
+        const parsedStats = parsed
+          ? parsed.pageCount
+            ? `已提取 ${parsed.pageCount} 页`
+            : parsed.sheets
+              ? `已解析 ${parsed.sheets.length} 个 Sheet`
+              : '已提取文本'
+          : '';
+
+        const actionBtns = att.parseSupported
+          ? `
+            <button type="button" class="mini-btn primary" data-att-analyze="${escapeHtml(att.id)}">
+              ${parsed?.aiAnalysisMarkdown ? '🔄 重新 AI 精讲' : '✨ 提取并 AI 精讲'}
+            </button>
+            <button type="button" class="mini-btn" data-att-parse="${escapeHtml(att.id)}">
+              ${parsed ? (isExpanded ? '🔼 收起原文/数据' : '👁️ 查看原文/数据表') : '📥 仅提取预览'}
+            </button>
+          `
+          : '';
+
+        const previewHtml =
+          parsed && isExpanded
+            ? `
+              <div class="att-preview-box">
+                ${
+                  att.fileType === 'xlsx' || att.fileType === 'csv'
+                    ? renderSpreadsheetPreviewHtml(att.id, parsed)
+                    : `<div style="font-size:11px;color:#64748b;margin-bottom:4px;">共 ${parsed.pageCount || '?'} 页${parsed.truncated ? '（已节选前段内容）' : ''}</div><pre class="att-raw-pre">${escapeHtml(parsed.extractedText.slice(0, 18000))}</pre>`
+                }
+              </div>
+            `
+            : '';
+
+        const aiHtml = parsed?.aiAnalysisMarkdown
+          ? `<div class="markdown-card mt-10" id="att-ai-out-${escapeHtml(att.id)}">${renderMarkdownToHtml(parsed.aiAnalysisMarkdown)}</div>`
+          : `<div class="markdown-card mt-10 hidden" id="att-ai-out-${escapeHtml(att.id)}"></div>`;
+
+        return `
+          <div class="att-card cat-${att.category}">
+            <div class="att-head">
+              <span class="badge ${cm.badgeClass}">${cm.label}</span>
+              <span class="badge badge-slate">${att.fileType.toUpperCase()}</span>
+              ${parsedStats ? `<span class="badge badge-teal">✓ ${escapeHtml(parsedStats)}</span>` : ''}
+            </div>
+            <div class="att-title">${escapeHtml(att.title)}</div>
+            <div class="att-actions">
+              ${actionBtns}
+              <a class="mini-btn" href="${escapeHtml(att.url)}" target="_blank" rel="noopener">↗ 打开原文件</a>
+            </div>
+            ${previewHtml}
+            ${aiHtml}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // Bind attachment buttons
+  listEl.querySelectorAll('[data-att-analyze]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-att-analyze');
+      if (id) parseAndAnalyzeAttachment(id, true);
+    });
+  });
+
+  listEl.querySelectorAll('[data-att-parse]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-att-parse');
+      if (!id) return;
+      const existing = currentCache?.parsedAttachments?.[id];
+      if (existing) {
+        if (expandedAttachmentIds.has(id)) expandedAttachmentIds.delete(id);
+        else expandedAttachmentIds.add(id);
+        renderAttachmentsPane();
+      } else {
+        await parseAndAnalyzeAttachment(id, false);
+      }
+    });
+  });
+
+  listEl.querySelectorAll('[data-att-sheet]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const attId = btn.getAttribute('data-att-sheet');
+      const idx = Number(btn.getAttribute('data-sheet-idx') || 0);
+      if (attId) {
+        selectedSheetByAttachment.set(attId, idx);
+        renderAttachmentsPane();
+      }
+    });
+  });
+
+  // Render Database Accessions & Availability Statements
+  const hasExtras =
+    accs.length > 0 ||
+    Boolean(currentPaper.dataAvailabilityText) ||
+    Boolean(currentPaper.codeAvailabilityText) ||
+    Boolean(currentPaper.peerReviewHtmlText);
+
+  if (!hasExtras) {
+    accCard.classList.add('hidden');
+  } else {
+    accCard.classList.remove('hidden');
+    const accChips =
+      accs.length > 0
+        ? `<div class="chip-row" style="margin:6px 0 8px 0;">${accs
+            .map(
+              (a) =>
+                `<a class="accession-chip" href="${escapeHtml(a.url)}" target="_blank" rel="noopener">🧬 ${escapeHtml(a.database)}: ${escapeHtml(a.accession)} ↗</a>`
+            )
+            .join('')}</div>`
+        : '';
+
+    const prTextHtml = currentPaper.peerReviewHtmlText
+      ? `<p class="md-p"><strong>Peer Review 说明：</strong>${escapeHtml(currentPaper.peerReviewHtmlText)}</p>`
+      : '';
+    const daTextHtml = currentPaper.dataAvailabilityText
+      ? `<p class="md-p"><strong>Data Availability：</strong>${escapeHtml(currentPaper.dataAvailabilityText)}</p>`
+      : '';
+    const caTextHtml = currentPaper.codeAvailabilityText
+      ? `<p class="md-p"><strong>Code Availability：</strong>${escapeHtml(currentPaper.codeAvailabilityText)}</p>`
+      : '';
+
+    accCard.innerHTML = `
+      <div class="section-subtitle">🧬 公共数据库编号 & 数据/代码声明</div>
+      ${accChips}
+      <details class="fig-caption-details" style="padding:4px 0;background:transparent;">
+        <summary>查看原文 Data / Code / Peer Review 声明</summary>
+        <div class="fig-caption-body">${prTextHtml}${daTextHtml}${caTextHtml}</div>
+      </details>
+    `;
+  }
+}
+
+async function parseAndAnalyzeAttachment(attId: string, withAi: boolean) {
+  if (!currentPaper || !currentCache) return;
+  const att = currentPaper.attachments.find((a) => a.id === attId);
+  if (!att) return;
+
+  if (withAi && !ensureApiKeyOrOpenSettings()) return;
+  if (isGenerating) return;
+
+  activeAbortController = new AbortController();
+  setGeneratingState(true, `正在本地下载并解析「${att.title}」...`);
+
+  try {
+    currentCache.parsedAttachments = currentCache.parsedAttachments || {};
+    let parsed = currentCache.parsedAttachments[att.id];
+
+    if (!parsed) {
+      parsed = await downloadAndParseAttachment(
+        att,
+        currentTabId,
+        activeAbortController.signal
+      );
+      currentCache.parsedAttachments[att.id] = parsed;
+      await savePaperCache(currentCache);
+      expandedAttachmentIds.add(att.id);
+      renderAttachmentsPane();
+    }
+
+    if (!withAi) {
+      showBanner(`✅ 已完成「${att.title}」本地解析（未消耗 API Token）。`);
+      return;
+    }
+
+    if (!parsed.extractedText || parsed.extractedText.trim().length < 25) {
+      showBanner('⚠️ 该 PDF 似乎是纯图片扫描件（未提取到文字层），建议点击「↗ 打开原文件」直接浏览。', {
+        error: true,
+      });
+      return;
+    }
+
+    const aiOutEl = document.getElementById(`att-ai-out-${att.id}`);
+    if (aiOutEl) {
+      aiOutEl.classList.remove('hidden');
+      aiOutEl.innerHTML = `<p class="md-p">🧠 导师正在精讲「${escapeHtml(att.title)}」...</p>`;
+    }
+
+    showBanner(`正在由 AI 导师精讲「${att.title}」...`, { streaming: true });
+
+    const md = await streamLlmCompletion({
+      settings: currentSettings,
+      messages: buildAttachmentAnalysisMessages(currentPaper, att, parsed),
+      signal: activeAbortController.signal,
+      onToken: (_delta, acc) => {
+        const liveEl = document.getElementById(`att-ai-out-${att.id}`);
+        if (liveEl) {
+          liveEl.classList.remove('hidden');
+          liveEl.innerHTML = renderMarkdownToHtml(acc);
+        }
+      },
+    });
+
+    parsed.aiAnalysisMarkdown = md;
+    currentCache.parsedAttachments[att.id] = parsed;
+    await savePaperCache(currentCache);
+    renderAttachmentsPane();
+    showBanner(`✅ 「${att.title}」深度精讲完毕！现在也可以直接在「🎙️ 语音」里追问其中细节了。`);
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      showBanner('⏹ 已停止处理附件。');
+    } else {
+      showBanner((err as Error).message || String(err), { error: true });
+    }
+  } finally {
+    setGeneratingState(false);
+  }
+}
+
+/* ==================== TAB 7: LAB MEETING, CHAT & EXPORT ==================== */
 function renderExportAndLabPane() {
   if (!currentCache) return;
   const labOut = $('lab-meeting-output');
@@ -1300,9 +1778,10 @@ async function handleSendChat() {
   setGeneratingState(true, '导师正在解答你的追问...');
 
   try {
+    const supplementalDigest = buildSupplementalContextDigest(currentPaper, currentCache, question);
     const reply = await streamLlmCompletion({
       settings: currentSettings,
-      messages: buildChatQaMessages(currentPaper, question, prevHistory),
+      messages: buildChatQaMessages(currentPaper, question, prevHistory, supplementalDigest),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
         currentCache!.chatHistory[currentCache!.chatHistory.length - 1].content = acc;
@@ -1327,7 +1806,7 @@ async function handleSendChat() {
 
 function downloadMarkdownNote() {
   if (!currentPaper || !currentCache) return;
-  const md = exportFullPaperMarkdown(currentPaper, currentCache);
+  const md = exportFullPaperMarkdown(currentPaper, currentCache, currentAnnotations);
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const safeName = (currentPaper.title || 'paper-note')
@@ -1338,12 +1817,12 @@ function downloadMarkdownNote() {
   a.download = `${safeName}-精读笔记.md`;
   a.click();
   URL.revokeObjectURL(url);
-  showBanner('💾 已导出完整 Markdown 精读笔记！');
+  showBanner('💾 已导出完整 Markdown 精读笔记（含划线备注与审稿附件分析）！');
 }
 
 async function copyMarkdownNote() {
   if (!currentPaper || !currentCache) return;
-  const md = exportFullPaperMarkdown(currentPaper, currentCache);
+  const md = exportFullPaperMarkdown(currentPaper, currentCache, currentAnnotations);
   await navigator.clipboard.writeText(md);
   showBanner('📋 已复制全文精读 Markdown 到剪贴板（可直接粘贴到 Notion / Obsidian）！');
 }
@@ -1462,7 +1941,26 @@ async function init() {
   // Tab 4: Voice Mentor
   initVoiceMentorControls();
 
-  // Tab 5: Lab Meeting & Export
+  // Tab 5: Highlights & Notes color filters
+  document.querySelectorAll('#annotation-color-filters [data-hl-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedHighlightColorFilter =
+        (btn.getAttribute('data-hl-filter') as typeof selectedHighlightColorFilter) || 'all';
+      document.querySelectorAll('#annotation-color-filters [data-hl-filter]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-hl-filter') === selectedHighlightColorFilter);
+      });
+      renderAnnotationsPane();
+    });
+  });
+
+  // Tab 6: Attachments Q&A inclusion toggle
+  $('chk-include-att-qa').addEventListener('change', async () => {
+    if (!currentCache) return;
+    currentCache.includeAttachmentsInQa = ($('chk-include-att-qa') as HTMLInputElement).checked;
+    await savePaperCache(currentCache);
+  });
+
+  // Tab 7: Lab Meeting & Export
   $('btn-run-lab-meeting').addEventListener('click', runLabMeetingGenerator);
   $('btn-send-chat').addEventListener('click', handleSendChat);
   $('chat-input').addEventListener('keydown', (e) => {
@@ -1480,7 +1978,7 @@ async function init() {
     await sendMessageToActiveTab({ type: 'CLEAR_INLINE_ANNOTATIONS' });
     await sendMessageToActiveTab({ type: 'CLEAR_SPOTLIGHT' });
     await refreshPaperFromActiveTab();
-    showBanner('🗑️ 已清空当前论文的本地分析缓存。');
+    showBanner('🗑️ 已清空当前论文的 AI 分析缓存（你的个人划线与备注已完整保留）。');
   });
 
   // Settings events
@@ -1509,7 +2007,16 @@ async function init() {
     await saveSettings(currentSettings);
     updateProviderBadge();
     closeSettingsModal();
-    showBanner('✅ API 设置已保存！现在可以点击一键导读、逐图精讲或开口问语音导师了。');
+    showBanner('✅ API 设置已保存！现在可以点击一键导读、逐图精讲、审稿附件精讲或开口问语音导师了。');
+  });
+
+  // Live sync highlights when user adds/edits/deletes highlights directly on the webpage
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !currentPaper) return;
+    const key = getAnnotationsStorageKey(currentPaper.cacheKey);
+    if (!changes[key]) return;
+    currentAnnotations = Array.isArray(changes[key].newValue) ? changes[key].newValue : [];
+    renderAnnotationsPane();
   });
 
   // Listen for active tab changes or figure focus / voice tab clicks from journal webpage
@@ -1533,6 +2040,13 @@ async function init() {
     }
     if (msg?.type === 'SWITCH_TAB_IN_PANEL' && msg.targetTab) {
       switchTab(msg.targetTab);
+    }
+    if (msg?.type === 'ASK_MENTOR_ABOUT_TEXT' && msg.text) {
+      if (!currentPaper || msg.tabId !== currentTabId) {
+        refreshPaperFromActiveTab().then(() => handleAskMentorPrompt(msg.text));
+      } else {
+        handleAskMentorPrompt(msg.text);
+      }
     }
     if (msg?.type === 'MIC_PERMISSION_GRANTED') {
       $('mic-auth-card').classList.add('hidden');

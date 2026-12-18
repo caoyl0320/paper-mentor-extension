@@ -1,4 +1,4 @@
-import { LlmSettings, PaperAnalysisCache, ProviderId } from '../types/paper';
+import { LlmSettings, PaperAnalysisCache, PaperHighlightNote, ProviderId } from '../types/paper';
 
 export const PROVIDER_PRESETS: Record<
   ProviderId,
@@ -74,6 +74,7 @@ export const DEFAULT_SETTINGS: LlmSettings = {
 
 const SETTINGS_KEY = 'paper_mentor_llm_settings_v1';
 const CACHE_PREFIX = 'paper_mentor_cache_v1:';
+const ANNOTATIONS_PREFIX = 'paper_mentor_notes_v1:';
 
 export async function loadSettings(): Promise<LlmSettings> {
   const res = await chrome.storage.local.get(SETTINGS_KEY);
@@ -97,6 +98,51 @@ export async function savePaperCache(cache: PaperAnalysisCache): Promise<void> {
 }
 
 export async function clearPaperCache(cacheKey: string): Promise<void> {
+  // Only clears AI analysis cache; user highlights & personal notes under ANNOTATIONS_PREFIX remain intact!
   const key = CACHE_PREFIX + cacheKey;
   await chrome.storage.local.remove(key);
+}
+
+export function getAnnotationsStorageKey(cacheKey: string): string {
+  return ANNOTATIONS_PREFIX + cacheKey;
+}
+
+export async function loadPaperAnnotations(cacheKey: string): Promise<PaperHighlightNote[]> {
+  const key = getAnnotationsStorageKey(cacheKey);
+  const res = await chrome.storage.local.get(key);
+  const list = res[key];
+  return Array.isArray(list) ? list : [];
+}
+
+export async function savePaperAnnotations(
+  cacheKey: string,
+  notes: PaperHighlightNote[]
+): Promise<void> {
+  const key = getAnnotationsStorageKey(cacheKey);
+  await chrome.storage.local.set({ [key]: notes });
+}
+
+export async function upsertPaperAnnotation(
+  cacheKey: string,
+  item: PaperHighlightNote
+): Promise<PaperHighlightNote[]> {
+  const notes = await loadPaperAnnotations(cacheKey);
+  const idx = notes.findIndex((n) => n.id === item.id);
+  if (idx >= 0) {
+    notes[idx] = { ...item, updatedAt: Date.now() };
+  } else {
+    notes.push(item);
+  }
+  await savePaperAnnotations(cacheKey, notes);
+  return notes;
+}
+
+export async function deletePaperAnnotation(
+  cacheKey: string,
+  highlightId: string
+): Promise<PaperHighlightNote[]> {
+  const notes = await loadPaperAnnotations(cacheKey);
+  const filtered = notes.filter((n) => n.id !== highlightId);
+  await savePaperAnnotations(cacheKey, filtered);
+  return filtered;
 }

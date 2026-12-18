@@ -1,4 +1,11 @@
-import { ExtractedPaper, PaperFigure, PaperParagraph } from '../types/paper';
+import {
+  AttachmentCategory,
+  DatabaseAccession,
+  ExtractedPaper,
+  PaperAttachment,
+  PaperFigure,
+  PaperParagraph,
+} from '../types/paper';
 
 const IGNORED_SECTION_PATTERNS = [
   /^references?$/i,
@@ -306,7 +313,13 @@ function extractStructuredParagraphs(doc: Document, figures: PaperFigure[]): Pap
     ) {
       return;
     }
-    const text = cleanText(pEl.textContent);
+    let rawParaText = pEl.textContent || '';
+    if (pEl.querySelector('[data-paper-mentor-injected]')) {
+      const clone = pEl.cloneNode(true) as Element;
+      clone.querySelectorAll('[data-paper-mentor-injected]').forEach((el) => el.remove());
+      rawParaText = clone.textContent || '';
+    }
+    const text = cleanText(rawParaText);
     // Filter out short boilerplate lines or copyright notices
     if (text.length < 45) return;
     if (/^(©|Copyright\s|All rights reserved|Received\s+\d|Accepted\s+\d|Published\s+online)/i.test(text)) {
@@ -433,6 +446,299 @@ function extractStructuredParagraphs(doc: Document, figures: PaperFigure[]): Pap
   return paragraphs;
 }
 
+function detectFileType(url: string, textHint: string): PaperAttachment['fileType'] {
+  const target = (url.split('?')[0] + ' ' + textHint).toLowerCase();
+  if (/\.pdf(\b|$)|download\s+pdf/.test(target)) return 'pdf';
+  if (/\.xlsx?(\b|$)|download\s+xlsx?/.test(target)) return 'xlsx';
+  if (/\.(csv|tsv)(\b|$)/.test(target)) return 'csv';
+  if (/\.docx?(\b|$)/.test(target)) return 'docx';
+  if (/\.zip(\b|$)/.test(target)) return 'zip';
+  if (/\.(mp4|mov|avi|webm)(\b|$)|download\s+mp4/.test(target)) return 'video';
+  return 'external';
+}
+
+function classifyAttachmentCategory(
+  sectionName: string,
+  title: string,
+  url: string,
+  fileType: PaperAttachment['fileType']
+): AttachmentCategory {
+  const combined = `${sectionName} ${title} ${url}`.toLowerCase();
+  if (/peer[\s_-]?review|reviewer|decision[\s_-]?letter|author[\s_-]?response|transparent/.test(combined)) {
+    return 'peer_review';
+  }
+  if (/reporting[\s_-]?summary|mdar|checklist/.test(combined)) {
+    return 'reporting_summary';
+  }
+  if (
+    /source[\s_-]?data|raw[\s_-]?data/.test(combined) ||
+    fileType === 'xlsx' ||
+    fileType === 'csv'
+  ) {
+    return 'source_data';
+  }
+  if (fileType === 'video' || /\bmovie\b|\bvideo\b/.test(combined)) {
+    return 'media';
+  }
+  if (/(github\.com|gitlab\.com|zenodo\.org|figshare\.com|dryad)/.test(url.toLowerCase())) {
+    return 'code_data_repo';
+  }
+  return 'supplementary';
+}
+
+function cleanAttachmentTitle(raw: string, fallback: string): string {
+  let t = cleanText(raw)
+    .replace(/\(\s*(?:download|view)\s+(?:pdf|xlsx?|csv|mp4|zip|docx?|file)[^)]*\)/gi, '')
+    .replace(/\s*\b(?:download|open)\s+(?:pdf|xlsx?|csv|mp4|zip)\b\s*$/i, '')
+    .trim();
+  if (!t || /^(download|pdf|file|link|here|click here)$/i.test(t)) {
+    t = cleanText(fallback) || t || 'Supplementary File';
+  }
+  return t.slice(0, 140);
+}
+
+function isMainArticlePdfLink(href: string, pageUrl: string): boolean {
+  const cleanHref = href.split('?')[0].split('#')[0].replace(/\/+$/, '');
+  const cleanPage = pageUrl.split('?')[0].split('#')[0].replace(/\/+$/, '');
+  if (!cleanHref.toLowerCase().endsWith('.pdf')) return false;
+  if (cleanHref === `${cleanPage}.pdf` || cleanHref.includes(`${cleanPage}.pdf`)) return true;
+  if (/\/articles\/[^/]+\.pdf$/i.test(cleanHref) && !/MOESM|supp/i.test(cleanHref)) return true;
+  if (/\/doi\/pdf\//i.test(cleanHref) && !/suppl/i.test(cleanHref)) return true;
+  return false;
+}
+
+function extractSectionTextByTitle(doc: Document, titleRegex: RegExp): string {
+  const parts: string[] = [];
+  const sections = Array.from(doc.querySelectorAll('section[data-title], article section, main section'));
+  for (const sec of sections) {
+    const dt = cleanText(sec.getAttribute('data-title'));
+    const h = cleanText(sec.querySelector(':scope > h2, :scope > h3, .c-article-section__title')?.textContent);
+    const label = dt || h;
+    if (label && titleRegex.test(label)) {
+      const ps = Array.from(sec.querySelectorAll('p'))
+        .map((p) => cleanText(p.textContent))
+        .filter((t) => t.length > 5);
+      if (ps.length > 0) {
+        parts.push(ps.join('\n'));
+      }
+    }
+  }
+  return Array.from(new Set(parts)).join('\n\n');
+}
+
+function extractAccessions(
+  doc: Document,
+  dataText: string,
+  codeText: string,
+  pageUrl: string
+): DatabaseAccession[] {
+  const map = new Map<string, DatabaseAccession>();
+  const addAcc = (database: string, accession: string, url: string, context?: string) => {
+    const key = `${database}:${accession.toUpperCase()}`;
+    if (!map.has(key)) {
+      map.set(key, { database, accession, url, context });
+    }
+  };
+
+  const combinedText = `${dataText}\n${codeText}`;
+  let m: RegExpExecArray | null;
+
+  // EMPIAR
+  const empiarRe = /\b(EMPIAR-\d{4,})\b/gi;
+  while ((m = empiarRe.exec(combinedText)) !== null) {
+    const id = m[1].toUpperCase();
+    addAcc('EMPIAR', id, `https://www.ebi.ac.uk/empiar/${id}/`);
+  }
+
+  // EMDB
+  const emdbRe = /\b(EMD-\d{4,})\b/gi;
+  while ((m = emdbRe.exec(combinedText)) !== null) {
+    const id = m[1].toUpperCase();
+    addAcc('EMDB', id, `https://www.ebi.ac.uk/emdb/${id}`);
+  }
+
+  // PDB explicit mentions ("PDB: 9mi8", "PDB ID 4DQY")
+  const pdbTextRe = /\bPDB(?:\s+IDs?|\s+codes?|\s*[:#])?\s*([1-9][A-Za-z0-9]{3})\b/gi;
+  while ((m = pdbTextRe.exec(combinedText)) !== null) {
+    const id = m[1].toUpperCase();
+    addAcc('PDB', id, `https://www.rcsb.org/structure/${id}`);
+  }
+
+  // PDB doi links (doi.org/10.2210/pdb4DQY/pdb)
+  const anchors = Array.from(doc.querySelectorAll('a[href]'));
+  for (const a of anchors) {
+    const href = toAbsoluteUrl(a.getAttribute('href'), pageUrl);
+    if (!href) continue;
+
+    const pdbLink = href.match(/doi\.org\/10\.2210\/pdb([A-Za-z0-9]{4})\/pdb/i) || href.match(/rcsb\.org\/structure\/([A-Za-z0-9]{4})/i);
+    if (pdbLink) {
+      const id = pdbLink[1].toUpperCase();
+      addAcc('PDB', id, `https://www.rcsb.org/structure/${id}`, cleanText(a.textContent));
+      continue;
+    }
+
+    if (/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(href) && !/nature|springer|elsevier|wiley/i.test(href)) {
+      const repoMatch = href.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+      if (repoMatch) {
+        addAcc('GitHub', repoMatch[1].replace(/\.git$/, ''), href);
+      }
+      continue;
+    }
+
+    if (/zenodo\.org\/records?\/\d+/i.test(href)) {
+      const zMatch = href.match(/records?\/(\d+)/i);
+      if (zMatch) addAcc('Zenodo', `zenodo.${zMatch[1]}`, href);
+    }
+  }
+
+  // GEO, BioProject, ProteomeXchange
+  const geoRe = /\b(GSE\d{4,}|GSM\d{4,})\b/g;
+  while ((m = geoRe.exec(combinedText)) !== null) {
+    addAcc('NCBI GEO', m[1], `https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${m[1]}`);
+  }
+
+  const bpRe = /\b(PRJNA\d+|PRJEB\d+|PRJDB\d+)\b/g;
+  while ((m = bpRe.exec(combinedText)) !== null) {
+    addAcc('BioProject', m[1], `https://www.ncbi.nlm.nih.gov/bioproject/${m[1]}`);
+  }
+
+  const pxRe = /\b(PXD\d{5,})\b/g;
+  while ((m = pxRe.exec(combinedText)) !== null) {
+    addAcc('ProteomeXchange', m[1], `https://proteomecentral.proteomexchange.org/cgi/GetDataset?ID=${m[1]}`);
+  }
+
+  return Array.from(map.values());
+}
+
+export function extractAttachmentsAndDataSections(doc: Document, pageUrl: string): {
+  attachments: PaperAttachment[];
+  accessions: DatabaseAccession[];
+  dataAvailabilityText: string;
+  codeAvailabilityText: string;
+  peerReviewHtmlText: string;
+} {
+  const dataAvailabilityText = extractSectionTextByTitle(
+    doc,
+    /^(data\s+availability|data\s+and\s+code\s+availability|availability\s+of\s+data)/i
+  );
+  const codeAvailabilityText = extractSectionTextByTitle(doc, /^code\s+availability/i);
+  const peerReviewHtmlText = extractSectionTextByTitle(
+    doc,
+    /^(peer\s+review(\s+information)?|decision\s+letter|author\s+response)/i
+  );
+
+  const seenUrls = new Set<string>();
+  const attachments: PaperAttachment[] = [];
+
+  const registerAnchor = (a: Element, sectionLabel: string) => {
+    const rawHref = a.getAttribute('href');
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:')) return;
+    const absUrl = toAbsoluteUrl(rawHref, pageUrl);
+    if (!absUrl || seenUrls.has(absUrl)) return;
+    // Skip in-page anchor links like /articles/...#MOESM1 that just jump down the same page
+    if (absUrl.split('#')[0].split('?')[0] === pageUrl.split('#')[0].split('?')[0]) return;
+    if (isMainArticlePdfLink(absUrl, pageUrl)) return;
+
+    const linkText = cleanText(a.textContent);
+    const trackLabel = cleanText(a.getAttribute('data-track-label'));
+    const fileType = detectFileType(absUrl, `${linkText} ${trackLabel}`);
+
+    const looksLikeAttachmentUrl =
+      /(MOESM\d+|\/esm\/|mmc\d+\.|suppl|peer[-_ ]?review|source[-_ ]?data|reporting[-_ ]?summary|static-content\.springer)/i.test(
+        absUrl
+      ) ||
+      ['pdf', 'xlsx', 'csv', 'docx', 'zip', 'video'].includes(fileType);
+
+    if (!looksLikeAttachmentUrl && !/(github\.com|zenodo\.org|figshare\.com)/i.test(absUrl)) {
+      return;
+    }
+    if (fileType === 'external' && !/(MOESM|suppl|peer[-_ ]?review|source[-_ ]?data|zenodo|figshare|github)/i.test(absUrl)) {
+      return;
+    }
+
+    seenUrls.add(absUrl);
+
+    const parentItem = a.closest('[data-test="supp-item"], .c-article-supplementary__item, li, tr, div');
+    const fallbackHeading =
+      cleanText(parentItem?.querySelector('h3, h4, .caption, strong')?.textContent) ||
+      trackLabel ||
+      sectionLabel;
+
+    const title = cleanAttachmentTitle(linkText, fallbackHeading);
+    const category = classifyAttachmentCategory(sectionLabel, title, absUrl, fileType);
+    const parseSupported = fileType === 'pdf' || fileType === 'xlsx' || fileType === 'csv';
+
+    attachments.push({
+      id: `att-${attachments.length + 1}`,
+      category,
+      title,
+      url: absUrl,
+      fileType,
+      description: sectionLabel || undefined,
+      parseSupported,
+    });
+  };
+
+  // Pass 1: Explicit supplementary / source data / peer review sections
+  const explicitContainers = Array.from(
+    doc.querySelectorAll(
+      'section[data-title*="Supplementary" i], section[data-title*="Source data" i], section[data-title*="Peer review" i], [data-test="supplementary-info"], .c-article-supplementary__item, .Appendices, .supplementary-material, .supporting-information, #supplementary-materials, #peer-review-section'
+    )
+  );
+  for (const container of explicitContainers) {
+    const secEl = container.closest('section[data-title]');
+    const sectionLabel =
+      cleanText(secEl?.getAttribute('data-title')) ||
+      cleanText(container.querySelector('h2, h3')?.textContent) ||
+      'Supplementary';
+    const links = Array.from(container.querySelectorAll('a[href]'));
+    for (const a of links) {
+      registerAnchor(a, sectionLabel);
+    }
+  }
+
+  // Pass 2: Full article scan for MOESM / mmc / xlsx / peer-review / supplementary links missed by containers
+  const articleLinks = Array.from(doc.querySelectorAll('article a[href], main a[href]'));
+  for (const a of articleLinks) {
+    const href = a.getAttribute('href') || '';
+    if (
+      /(MOESM\d+|\/esm\/|mmc\d+\.|peer[-_ ]?review|source[-_ ]?data|\.(xlsx?|csv|tsv|mp4|mov|zip)(\?|$))/i.test(
+        href
+      ) ||
+      a.hasAttribute('data-supp-info-link') ||
+      a.getAttribute('data-test') === 'supp-info-link'
+    ) {
+      const secEl = a.closest('section');
+      const secLabel =
+        cleanText(secEl?.getAttribute('data-title')) ||
+        cleanText(secEl?.querySelector('h2, h3')?.textContent) ||
+        'Article Resource';
+      registerAnchor(a, secLabel);
+    }
+  }
+
+  // Sort by科研高价值优先: Peer Review -> Source Data -> Reporting Summary -> Supplementary -> Media -> Code/Repo
+  const priorityOrder: Record<AttachmentCategory, number> = {
+    peer_review: 1,
+    source_data: 2,
+    reporting_summary: 3,
+    supplementary: 4,
+    media: 5,
+    code_data_repo: 6,
+  };
+  attachments.sort((a, b) => priorityOrder[a.category] - priorityOrder[b.category]);
+
+  const accessions = extractAccessions(doc, dataAvailabilityText, codeAvailabilityText, pageUrl);
+
+  return {
+    attachments,
+    accessions,
+    dataAvailabilityText,
+    codeAvailabilityText,
+    peerReviewHtmlText,
+  };
+}
+
 export function extractPaperFromDocument(doc: Document, pageUrl: string): ExtractedPaper {
   let hostname = '';
   try {
@@ -472,6 +778,7 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
   const authors = extractAuthors(doc);
   const figures = extractFigures(doc, pageUrl);
   const paragraphs = extractStructuredParagraphs(doc, figures);
+  const extra = extractAttachmentsAndDataSections(doc, pageUrl);
 
   const abstractParas = paragraphs.filter((p) => p.sectionCategory === 'abstract');
   const abstractText =
@@ -495,6 +802,11 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
     abstractText,
     paragraphs,
     figures,
+    attachments: extra.attachments,
+    accessions: extra.accessions,
+    dataAvailabilityText: extra.dataAvailabilityText,
+    codeAvailabilityText: extra.codeAvailabilityText,
+    peerReviewHtmlText: extra.peerReviewHtmlText,
     extractedAt: Date.now(),
   };
 }
