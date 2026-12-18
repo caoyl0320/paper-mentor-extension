@@ -39,6 +39,70 @@ export interface PaperFigure {
   referencingParagraphIds: string[];
 }
 
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
+
+export interface PaperHighlightNote {
+  id: string;
+  cacheKey: string;
+  paragraphId?: string;
+  paragraphIndex?: number;
+  sectionTitle?: string;
+  startOffset: number;
+  endOffset: number;
+  exact: string;
+  prefix: string;
+  suffix: string;
+  color: HighlightColor;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AttachmentCategory =
+  | 'peer_review'
+  | 'source_data'
+  | 'supplementary'
+  | 'reporting_summary'
+  | 'media'
+  | 'code_data_repo';
+
+export interface PaperAttachment {
+  id: string;
+  category: AttachmentCategory;
+  title: string;
+  url: string;
+  fileType: 'pdf' | 'xlsx' | 'csv' | 'docx' | 'zip' | 'video' | 'html' | 'external';
+  description?: string;
+  parseSupported: boolean;
+}
+
+export interface DatabaseAccession {
+  database: string;
+  accession: string;
+  url: string;
+  context?: string;
+}
+
+export interface SpreadsheetSheetPreview {
+  name: string;
+  totalRows: number;
+  totalCols: number;
+  previewRows: string[][];
+}
+
+export interface ParsedAttachmentRecord {
+  attachmentId: string;
+  title: string;
+  category: AttachmentCategory;
+  fileType: PaperAttachment['fileType'];
+  parsedAt: number;
+  pageCount?: number;
+  sheets?: SpreadsheetSheetPreview[];
+  extractedText: string;
+  truncated?: boolean;
+  aiAnalysisMarkdown?: string;
+}
+
 export interface ExtractedPaper {
   cacheKey: string; // DOI or normalized URL
   url: string;
@@ -52,6 +116,11 @@ export interface ExtractedPaper {
   abstractText: string;
   paragraphs: PaperParagraph[];
   figures: PaperFigure[];
+  attachments: PaperAttachment[];
+  accessions: DatabaseAccession[];
+  dataAvailabilityText: string;
+  codeAvailabilityText: string;
+  peerReviewHtmlText: string;
   extractedAt: number;
 }
 
@@ -62,6 +131,26 @@ export interface ParagraphAnalysis {
   logicChain: string; // 因果/实验逻辑链
   keyTerms: Array<{ term: string; meaning: string }>;
   takeaway: string; // 一句话核心记忆点
+}
+
+export interface ReadingContext {
+  selectedText: string;
+  selectedParagraphId?: string;
+  visibleParagraphIds: string[];
+  visibleFigureIds: string[];
+  activeLightboxTitle?: string;
+}
+
+export interface VoiceChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: number;
+  viaVoice?: boolean;
+  contextSummary?: string;
+  locatedParagraphIds?: string[];
+  locatedFigureIds?: string[];
+  openFigureId?: string;
 }
 
 export interface PaperAnalysisCache {
@@ -75,4 +164,7 @@ export interface PaperAnalysisCache {
   figures: Record<string, string>; // figureId -> markdown breakdown
   labMeetingMarkdown?: string;
   chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  voiceHistory?: VoiceChatTurn[];
+  parsedAttachments?: Record<string, ParsedAttachmentRecord>;
+  includeAttachmentsInQa?: boolean;
 }

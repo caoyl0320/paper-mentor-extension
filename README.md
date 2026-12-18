@@ -1,78 +1,53 @@
-# 🧬 PaperMentor 研读导师 · AI 论文极限消化 Chrome 插件
+# 🧬 PaperMentor 研读导师 v0.3 · 高亮笔记与审稿附件全能版
 
-> **让看英文顶刊不再是“生硬机翻 + 来回点大图”，而是“博士生导师坐在一旁带你逐段、逐子图把科研逻辑揉碎消化到极限”。**
+> **“不仅是博士生导师陪你语音读懂顶刊，还把你的划词笔记永久留在原文里，并一键把底部的审稿意见、附属材料和 Source Data 原始数据全部变成可控的科研情报。”**
 
-专为生命科学及理工科本科生、研究生打造。无需下载 PDF 再来回切换窗口上传，直接在 Chrome / Edge 打开期刊官网论文页即可一键展开侧边栏精读。
-
----
-
-## ✨ 四大核心能力（MVP v0.1）
-
-1. **🦴 30 秒全局骨架导读**
-   - 一句话人话总结（TL;DR）、领域研究空白（Research Gap）、核心科学假说、实验技术路线图、关联到每张 Figure 的核心证据链、文章局限性与课题借鉴启发。
-2. **📖 逐段“导师带读”拆解 + 网页双语内嵌批注**
-   - 按 `核心正文` / `Abstract` / `Intro` / `Results` / `Discussion` / `Methods` 智能分类过滤。
-   - 标注每段的**论证角色**（如*指出研究空白 / 核心实验结果 / 排他对照验证*）、**导师大白话精讲**、**A → B → C 逻辑推进链**与**生物学专业术语释义**。
-   - 支持 **`📍 定位`** 一键高亮跳转左侧网页原文，或勾选 **`📌 嵌入网页正文对照读`** 将中文导师批注直接插入英文段落下方。
-3. **🖼️ Figure 高清原图自动提取 + 逐子图 (Panel a/b/c...) 精讲**
-   - 自动将期刊网页缩略图无损升级为**高清原图**（如 Nature `/lw685/` → `/full/`、Cell/ScienceDirect `_lrg.jpg`、bioRxiv `.large.jpg` 等）。
-   - 支持在左侧宽屏网页一键弹出**可无级滚轮缩放 & 拖拽的高清原图检视器**，同时右侧侧边栏同屏展示 **Panel a / b / c... 逐子图实验分组、阴阳性对照逻辑、横纵坐标与结论拆解**。
-   - **纯文本模型友好**：默认使用 **DeepSeek** 时，自动打包「完整子图图注 + 正文所有讨论该图的实验结果段落」进行深度图文联读；也支持随时在设置中开启 **Qwen-VL / Gemini / GPT-4o** 多模态像素直读。
-4. **🎤 一键生成组会汇报 PPT 提纲讲稿 + Markdown 全文笔记导出**
-   - 自动规划 8~10 页 Journal Club 组会 PPT（含每页配图建议、第一人称脱稿口述讲稿 + **导师最可能追问的 3 个刁钻问题与回答预案**）。
-   - 内置**基于本文全文与图注的随时追问对话框**。
-   - 一键下载或复制完整 `.md` 精读笔记（含高清图直链），无缝导入 **Obsidian / Notion / 思源笔记**。
-   - **DOI 级本地缓存**：同一篇论文精读过的内容自动保存在本地浏览器，再次打开秒出，不重复消耗 Token。
+> [!NOTE]
+> **三版本独立并存说明（绝不覆盖旧版）**：
+> | 分支 | 版本 | 核心定位 |
+> | :--- | :--- | :--- |
+> | `main` | `v0.1.0` | 基础精读 MVP（全局骨架 + 逐段带读 + 高清大图逐子图精讲 + 组会 PPT 导出） |
+> | `v0.2-voice-mentor` | `v0.2.0` | 语音导师伴读版（实时语音问答 + 视线划词感知 + 秒级滚屏定位） |
+> | **`v0.3-notes-attachments`（本分支）** | **`v0.3.0`** | **全能科研工作台（完整保留 v0.1 + v0.2，新增网页持久化高亮备注 + 审稿意见/SI/原始数据一键本地解析精讲）** |
 
 ---
 
-## 📚 已优先适配的学术站点
+## ✨ v0.3 两大重磅新能力
 
-- **Nature Portfolio / Springer Nature / BMC**（`nature.com`、`link.springer.com`、`biomedcentral.com`）
-- **Cell Press**（`cell.com`）
-- **ScienceDirect / Elsevier**（`sciencedirect.com`）
-- **PubMed / PubMed Central**（`pmc.ncbi.nlm.nih.gov`、`pubmed.ncbi.nlm.nih.gov`）
-- **PNAS**（`pnas.org`）、**EMBO Press**（`embopress.org`）、**Science**（`science.org`）、**eLife**（`elifesciences.org`）、**Wiley**（`onlinelibrary.wiley.com`）
-- **bioRxiv / medRxiv**、**arXiv HTML / ar5iv** + 通用学术网页智能兜底解析
+### 1. 🖍️ 网页持久化多色划线与内联备注（下次打开文献永久保留）
+* **划词即高亮**：在左侧英文期刊论文中用鼠标选中任意句子，自动弹出 **4 色高亮浮窗**（🟡 重点结论 / 🟢 实验数据 / 🔵 机制术语 / 🩷 疑问启发）+ **`📝 备注`** + **`🎙️ 问导师`**。
+* **W3C 双重锚定不漂移**：同时记录段落结构偏移量与前后文本指纹，跨斜体 `<i>`、引用上标 `<sup>` 无损染色，且按 **DOI** 独立存储——即使明天换了链接打开同一篇论文，或清空了 AI 缓存，你的个人划线与备注气泡都会自动复原。
+* **双向同步 & 导出联动**：侧边栏 **「🖍️ 笔记」** 页签集中管理全部笔记、按颜色筛选、点击秒跳原文，并在导出 Markdown 时自动汇入「六、我的网页划线与研读备注」。
 
----
-
-## 🚀 零门槛安装步骤（电脑无需安装 Node.js！）
-
-仓库中已内置编译好的 **[`dist/`](./dist) 插件成品文件夹**，下载即可直接装进 Chrome / Edge：
-
-### 第 1 步：下载代码到你电脑
-- **方式 A（最简单，无需命令行）**：点击本仓库页面右上角绿色的 **`<> Code`** 按钮 → 点击 **`Download ZIP`** → 解压到你电脑任意固定文件夹（如桌面或文档目录）。
-- **方式 B（使用 Git，后续更新只需 `git pull`）**：
-  ```bash
-  git clone https://github.com/caoyl0320/paper-mentor-extension.git
-  ```
-
-### 第 2 步：加载到 Chrome（或 Edge）浏览器
-1. 打开 Chrome 浏览器，在地址栏输入 `chrome://extensions/` 并回车（Edge 浏览器输入 `edge://extensions/`）。
-2. 打开页面右上角的 **「开发者模式」(Developer mode)** 开关。
-3. 点击左上角的 **「加载已解压的扩展程序」(Load unpacked)**。
-4. **注意：选中刚解压目录里面的 `dist` 文件夹**（不要选外层根目录，选里面包含 `manifest.json` 的那个 `dist` 文件夹）！
-5. 点击浏览器右上角拼图图标 🧩，把 **PaperMentor 研读导师** 固定（Pin 📌）到工具栏。
-
-### 第 3 步：填入你的 DeepSeek API Key 并实测
-1. 打开测试文献（例如：[Nature Communications: PARP1-HPF1 structure and dynamics...](https://www.nature.com/articles/s41467-026-69375-3)）。
-2. 点击网页右下角悬浮胶囊 **「🧬 AI 论文导师精读」**（或点击浏览器右上角插件图标）打开右侧精读面板。
-3. 在弹出的 **「⚙️ 大模型 API 设置」** 中：
-   - 服务商默认已选好 **DeepSeek 官方**（Base URL `https://api.deepseek.com`，模型 `deepseek-chat`）。
-   - 粘贴你的 DeepSeek API Key（`sk-...`）→ 点击 **「🔌 测试连接」** → 点击 **「💾 保存设置」**。
-4. 现在你可以直接体验：
-   - 点击 **「✨ 一键生成导师全局导读」**
-   - 切换到 **「📖 逐段带读」** 拆解 `Intro` / `Results`，并勾选 **「📌 嵌入网页正文对照读」**
-   - 切换到 **「🖼️ 图表精讲」**（或直接点击网页里每张图上方的 `🔍 原地看高清大图` / `🧬 AI 逐子图精讲` 按钮）！
+### 2. 📎 透明审稿意见 / 附属材料 / 原始数据一键调阅与联合分析
+* **自动“附件雷达”**：无需拉到网页最底部翻找，自动扫描并归类：
+  * 🔥 **透明审稿意见 (`Peer Review`)**：提炼审稿人最尖锐质疑 vs 作者补实验攻防、揭露的研究软肋 & 后续开题启发、Rebuttal 话术偷师。
+  * 📊 **原始实验数据 (`Source Data .xlsx / .csv`)**：纯浏览器本地（SheetJS）多 Sheet 表格直览，AI 导师一键体检样本量 `n`、生物学重复与关键定量趋势。
+  * 📎 **附属材料与报告清单 (`Supplementary PDF / Reporting Summary`)**：纯浏览器本地（PDF.js）提取全文并提炼正文漏写的阴性对照、突变体验证和复现参数。
+  * 🧬 **公共数据库编号直达**：自动提取 `PDB`、`EMDB`、`EMPIAR`、`NCBI GEO`、`BioProject`、`ProteomeXchange`、`GitHub`、`Zenodo` 一键跳转芯片。
+* **纳入导师全知问答库**：勾选「🧠 纳入导师问答库」后，在 **「🎙️ 语音」** 中可直接追问 *“审稿人第二轮质疑了什么？”* 或 *“Source Data 里 Fig 1e 的样本数是多少？”*。
 
 ---
 
-## 🛠️ 开发者二次开发指南（如需自己修改源码）
+## 🚀 安装与体验 v0.3（电脑无需装 Node.js）
+
+1. 点击本分支页面右上角绿色 **`<> Code`** → **`Download ZIP`**，解压到一个**新文件夹**（例如 `paper-mentor-v0.3`）；或执行：
+   ```bash
+   git clone -b v0.3-notes-attachments https://github.com/caoyl0320/paper-mentor-extension.git paper-mentor-v0.3
+   ```
+2. Chrome 打开 `chrome://extensions/` → 开启 **「开发者模式」** → **「加载已解压的扩展程序」** → 选中解压文件夹内的 **`dist`**（名称显示为 `PaperMentor 研读导师 v0.3`）。
+3. 打开测试文献（[Nature Communications `s41467-026-69375-3`](https://www.nature.com/articles/s41467-026-69375-3)）：
+   * 用鼠标在正文划选一句话，点黄色圆点或 `📝 备注` 写下笔记，**直接按 F5 刷新网页**，即可看到高亮和备注气泡丝毫不差地自动还原！
+   * 打开右侧边栏 **「📎 附件(8)」** 页签，点击 `Transparent Peer Review File` 旁的 **「✨ 提取并 AI 精讲」** 或 `Source Data` 旁的 **「📥 仅提取预览」** 切换查看 8 个原始数据 Sheet！
+
+---
+
+## 🛠️ 开发者构建与测试
 
 ```bash
 npm install
-npm test        # 运行期刊 DOM 与高清图解析器自动化测试
-npm run build   # 重新编译打包到 dist/
+npm test        # 运行期刊 DOM 解析、高亮锚定还原、审稿 PDF 与 Source Data XLSX 端到端测试
+npm run build   # 编译双格式产物与 pdf.worker.mjs 到 dist/
 ```
-修改重新编译后，回到 `chrome://extensions/` 点击插件卡片上的刷新图标 🔄 即可生效。
+
+

@@ -15,6 +15,14 @@
           chrome.storage.session?.set({ pendingFocusFigureId: message.figureId, pendingFocusTimestamp: Date.now() }).catch(() => {
           });
         }
+        if (message.targetTab) {
+          chrome.storage.session?.set({ pendingTargetTab: message.targetTab, pendingFocusTimestamp: Date.now() }).catch(() => {
+          });
+        }
+        if (message.askText) {
+          chrome.storage.session?.set({ pendingAskText: message.askText, pendingFocusTimestamp: Date.now() }).catch(() => {
+          });
+        }
         chrome.sidePanel.open({ tabId }).then(() => {
           if (message.figureId) {
             setTimeout(() => {
@@ -25,6 +33,26 @@
               }).catch(() => {
               });
             }, 350);
+          }
+          if (message.targetTab) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: "SWITCH_TAB_IN_PANEL",
+                targetTab: message.targetTab,
+                tabId
+              }).catch(() => {
+              });
+            }, 350);
+          }
+          if (message.askText) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: "ASK_MENTOR_ABOUT_TEXT",
+                text: message.askText,
+                tabId
+              }).catch(() => {
+              });
+            }, 380);
           }
           sendResponse({ ok: true });
         }).catch((err) => {

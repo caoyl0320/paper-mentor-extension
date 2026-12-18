@@ -1,4 +1,14 @@
-import { ExtractedPaper, ParagraphAnalysis, PaperFigure, PaperParagraph } from '../types/paper';
+import {
+  ExtractedPaper,
+  PaperAnalysisCache,
+  PaperAttachment,
+  ParagraphAnalysis,
+  PaperFigure,
+  PaperParagraph,
+  ParsedAttachmentRecord,
+  ReadingContext,
+  VoiceChatTurn,
+} from '../types/paper';
 import { ChatMessage } from './llm';
 
 const MENTOR_SYSTEM_PROMPT = `你是一位顶尖高校生命科学与交叉学科的博士生导师，同时极其擅长把晦涩难懂的英文顶刊论文（Nature / Cell / Science / PNAS / EMBO 等）揉碎了讲给中国本科生和低年级研究生听。
@@ -260,10 +270,166 @@ ${context}`,
   ];
 }
 
+export function buildSupplementalContextDigest(
+  paper: ExtractedPaper,
+  cache: PaperAnalysisCache,
+  question = ''
+): string {
+  if (cache.includeAttachmentsInQa === false) return '';
+
+  const parts: string[] = [];
+  if (paper.peerReviewHtmlText) {
+    parts.push(`【Peer Review 网页说明】${paper.peerReviewHtmlText.slice(0, 600)}`);
+  }
+  if (paper.dataAvailabilityText) {
+    parts.push(`【Data Availability 声明】${paper.dataAvailabilityText.slice(0, 900)}`);
+  }
+  if (paper.codeAvailabilityText) {
+    parts.push(`【Code Availability 声明】${paper.codeAvailabilityText.slice(0, 500)}`);
+  }
+  if (paper.accessions && paper.accessions.length > 0) {
+    parts.push(
+      `【公共数据库编号】${paper.accessions.map((a) => `${a.database}:${a.accession}`).join(', ')}`
+    );
+  }
+
+  const parsedMap = cache.parsedAttachments || {};
+  const records = Object.values(parsedMap);
+  if (records.length > 0) {
+    const qLower = question.toLowerCase();
+    // Prioritize records whose category or title relates to the user's question
+    const sorted = [...records].sort((a, b) => {
+      const aHit =
+        (a.category === 'peer_review' && /审稿|review|rebuttal|质疑|回复/i.test(qLower)) ||
+        (a.category === 'source_data' && /原始数据|source\s*data|excel|数值|样本|重复|n=/i.test(qLower)) ||
+        (a.category === 'supplementary' && /附属|补充|supp|movie/i.test(qLower))
+          ? 1
+          : 0;
+      const bHit =
+        (b.category === 'peer_review' && /审稿|review|rebuttal|质疑|回复/i.test(qLower)) ||
+        (b.category === 'source_data' && /原始数据|source\s*data|excel|数值|样本|重复|n=/i.test(qLower)) ||
+        (b.category === 'supplementary' && /附属|补充|supp|movie/i.test(qLower))
+          ? 1
+          : 0;
+      return bHit - aHit;
+    });
+
+    let remaining = 5200;
+    for (const rec of sorted) {
+      if (remaining <= 200) break;
+      const body = rec.aiAnalysisMarkdown
+        ? `AI 精讲摘要：\n${rec.aiAnalysisMarkdown}`
+        : `提取原文节选：\n${rec.extractedText}`;
+      const snippet = `[附件：${rec.title} (${rec.category})]\n${body.slice(0, Math.min(2400, remaining))}`;
+      parts.push(snippet);
+      remaining -= snippet.length;
+    }
+  }
+
+  if (parts.length === 0) return '';
+  return `\n【已调阅的附属材料 / 审稿意见 / 原始数据与数据库信息】\n${parts.join('\n\n')}`;
+}
+
+export function buildAttachmentAnalysisMessages(
+  paper: ExtractedPaper,
+  att: PaperAttachment,
+  parsed: ParsedAttachmentRecord
+): ChatMessage[] {
+  const truncatedNote = parsed.truncated ? '\n（注：原文件较长，已节选关键前段内容进行分析）' : '';
+  const bodySlice = parsed.extractedText.slice(0, 26000);
+
+  if (att.category === 'peer_review') {
+    return [
+      { role: 'system', content: MENTOR_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: `下面是一篇论文的【透明审稿记录 (Peer Review / Decision Letter / Author Response)】提取文本。
+论文标题：《${paper.title}》（${paper.journal}）
+摘要：${paper.abstractText.slice(0, 900)}
+
+请帮研究生和科研人员做一次**极具实战价值的“审稿攻防透视精讲”**，按以下 Markdown 结构输出：
+
+## 📊 1. 审稿全貌与发表历程
+几轮审稿？几位审稿人（Reviewer #1 / #2 / #3...）？各自整体评价态度与核心关注维度是什么？
+
+## ⚔️ 2. 核心审稿质疑 vs 作者补实验/回应攻防拆解
+按 Reviewer 逐条列出最尖锐、最有含金量的质疑点：
+- **审稿人质疑痛点**：（指出哪里数据不够硬、对照缺失或机制没证明闭环）
+- **作者怎么破局回应**：（补了什么关键实验/新数据/重新解释，还是做了文字让步妥协？）
+
+## 🕳️ 3. 审稿人揭露的研究软肋 & 后续课题发掘机会
+还有哪些审稿人指出的局限性其实作者并未彻底解决（留作未来研究/妥协处理）？这对我们开题找切入点有什么启发？
+
+## 💡 4. 顶刊 Rebuttal 回复话术与实验补救偷师
+总结 2~3 条这篇文章作者回应审稿人最漂亮、最值得学的策略。
+${truncatedNote}
+
+---
+【审稿文件原文文本】：
+${bodySlice}`,
+      },
+    ];
+  }
+
+  if (att.category === 'source_data') {
+    return [
+      { role: 'system', content: MENTOR_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: `下面是一篇论文的【原始实验数据表格 (Source Data: ${att.title})】解析摘要。
+论文标题：《${paper.title}》（${paper.journal}）
+
+请用科研数据分析导师的视角帮学生做一次**“Source Data 原始数据体检与读数指南”**，按以下 Markdown 结构输出：
+
+## 🗂️ 1. 工作表与正文/SI 图表对应清单
+逐一列出各个 Sheet（如 Fig 1c、Fig 1e 等）分别记录了什么实验原始数据、指标单位和测量维度。
+
+## 🔬 2. 样本量 (n)、生物学重复与分组设计核查
+基于表头和前序数值样本，指出实验组/对照组是怎么组织的？重复次数（n）或技术重复如何体现？数据是否完整透明？
+
+## 📈 3. 关键定量趋势、量级对比与复用提醒
+各关键指标大概在什么数量级？哪些 Sheet 最值得在写论文或复现实验时拿来对照参考？
+${truncatedNote}
+
+---
+【Excel 工作表结构化摘要】：
+${bodySlice}`,
+      },
+    ];
+  }
+
+  return [
+    { role: 'system', content: MENTOR_SYSTEM_PROMPT },
+    {
+      role: 'user',
+      content: `下面是一篇论文的【附属材料 / 报告清单 (${att.title})】提取文本。
+论文标题：《${paper.title}》（${paper.journal}）
+摘要：${paper.abstractText.slice(0, 900)}
+
+请帮学生提炼这份附属材料里**正文没写全、但对真正吃透文章和复现实验极其关键的信息**，按以下 Markdown 结构输出：
+
+## 📑 1. 附属材料内容导航（包含哪些 Supp. Fig / Table / 补充方法）
+梳理这份文档的核心目录与主要补充图表主题。
+
+## 🔗 2. 对正文核心结论的关键补强与排他对照
+有哪些“正文中一笔带过，但其实放在补充材料里的关键阴性对照、突变体验证或补充证据”？
+
+## 🧪 3. 实验复现关键参数、试剂质控与方法细节
+提炼其中值得重点注意的实验条件、统计标准、质控信息或试剂材料来源。
+${truncatedNote}
+
+---
+【附属材料提取文本】：
+${bodySlice}`,
+    },
+  ];
+}
+
 export function buildChatQaMessages(
   paper: ExtractedPaper,
   question: string,
-  history: Array<{ role: 'user' | 'assistant'; content: string }>
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  supplementalDigest = ''
 ): ChatMessage[] {
   const context = buildCondensedPaperContext(paper, 20000);
   const figCaptions = paper.figures
@@ -273,7 +439,7 @@ export function buildChatQaMessages(
   const msgs: ChatMessage[] = [
     {
       role: 'system',
-      content: `${MENTOR_SYSTEM_PROMPT}\n\n你正在回答学生针对当前论文的具体追问。请紧密依据下方提供的论文正文与图注作答，讲透原理和实验细节。\n\n${context}\n\n【图表图注汇总】\n${figCaptions.slice(0, 8000)}`,
+      content: `${MENTOR_SYSTEM_PROMPT}\n\n你正在回答学生针对当前论文的具体追问。请紧密依据下方提供的论文正文、图注与已调阅的附属/审稿/数据信息作答，讲透原理和实验细节。\n\n${context}\n\n【图表图注汇总】\n${figCaptions.slice(0, 8000)}${supplementalDigest}`,
     },
   ];
 
@@ -283,3 +449,111 @@ export function buildChatQaMessages(
   msgs.push({ role: 'user', content: question });
   return msgs;
 }
+
+export function buildVoiceMentorMessages(
+  paper: ExtractedPaper,
+  question: string,
+  history: VoiceChatTurn[],
+  readingCtx: ReadingContext | null,
+  extraMatchedParas: PaperParagraph[],
+  supplementalDigest = ''
+): ChatMessage[] {
+  const coreParas = paper.paragraphs.filter((p) => p.sectionCategory !== 'methods');
+  const includedIds = new Set<string>();
+  const paraLines: string[] = [];
+  let charBudget = 18000;
+
+  const pushParaLine = (p: PaperParagraph, tagPrefix = '') => {
+    if (includedIds.has(p.id)) return;
+    const line = `${tagPrefix}[ID=${p.id} | P${p.index} | ${p.sectionTitle}${p.subHeading ? ' > ' + p.subHeading : ''}] ${p.text}`;
+    if (charBudget - line.length < 0 && includedIds.size >= 4) return;
+    includedIds.add(p.id);
+    paraLines.push(line);
+    charBudget -= line.length;
+  };
+
+  // Prioritize retrieved relevant paragraphs (including Methods or deep Results) first
+  for (const p of extraMatchedParas) {
+    pushParaLine(p, '★高相关 ');
+  }
+
+  // Then fill with core paper flow in order
+  for (const p of coreParas) {
+    pushParaLine(p);
+  }
+
+  const figLines = paper.figures.map(
+    (f) => `[FigID=${f.id} | ${f.label}] ${f.title}\n图注: ${f.caption.slice(0, 650)}`
+  );
+
+  // Build reading gaze & selection context
+  const gazeParts: string[] = [];
+  if (readingCtx) {
+    if (readingCtx.selectedText) {
+      gazeParts.push(
+        `- 学生鼠标当前划选的英文原句（位于段落 ${readingCtx.selectedParagraphId || '未知'}）："${readingCtx.selectedText}"`
+      );
+    }
+    if (readingCtx.visibleParagraphIds.length > 0) {
+      const visDesc = readingCtx.visibleParagraphIds
+        .map((pid) => {
+          const p = paper.paragraphs.find((item) => item.id === pid);
+          return p ? `${pid} (P${p.index}, ${p.sectionTitle})` : pid;
+        })
+        .join('、');
+      gazeParts.push(`- 学生左屏视野正中央正在阅读的段落：${visDesc}`);
+    }
+    if (readingCtx.visibleFigureIds.length > 0) {
+      const figDesc = readingCtx.visibleFigureIds
+        .map((fid) => {
+          const f = paper.figures.find((item) => item.id === fid);
+          return f ? `${fid} (${f.label})` : fid;
+        })
+        .join('、');
+      gazeParts.push(`- 学生左屏视野中正在看的图表：${figDesc}`);
+    }
+    if (readingCtx.activeLightboxTitle) {
+      gazeParts.push(`- 学生正打开高清大图检视器查看：${readingCtx.activeLightboxTitle}`);
+    }
+  }
+
+  const gazeBlock =
+    gazeParts.length > 0
+      ? `\n【学生当前屏幕视线与划词状态】\n${gazeParts.join('\n')}`
+      : '';
+
+  const systemPrompt = `${MENTOR_SYSTEM_PROMPT}
+
+你现在正在以「面对面语音导师」的身份实时伴读当前论文。学生的提问可能来自浏览器语音识别，因此可能夹杂中英混说、谐音错字（例如把“图1”听成“图一”、把“这段话/这句话”直接指代左侧正在看的段落或划选内容）。请智能结合下方【学生当前屏幕视线与划词状态】和论文专业术语准确理解其意图。
+
+【输出格式死规定 — 极其重要】
+1. 你的回复 **第 1 行必须且只能是** 一条位置定位指令，格式严格如下（不要加代码块或额外前缀）：
+[[LOCATE: paragraphs=pm-p-11,pm-p-12 | figures=Fig1 | open_figure=none]]
+规则说明：
+- \`paragraphs=\` 填入最能回答或佐证该问题的 1~3 个真实段落 ID（如 \`pm-p-11\`；如果问题主要针对审稿意见/附属材料/外部数据且无对应正文段，填 \`none\`）。
+- \`figures=\` 填入最相关的 0~2 个图表 ID（如 \`Fig1\`；没有相关图时填 \`none\`）。
+- \`open_figure=\` **只有当**学生明确要求“打开/放大/弹出来看某张图”时填该图 ID（如 \`Fig1\`），其余情况必须填 \`none\`。
+2. **第 2 行开始**才是你开口对学生说的话（使用清晰的中文 Markdown）：
+- 第一句话先自然点出你刚刚在左屏帮他高亮定位的位置（例如：“你看我刚在左边给你高亮的 Results 第 11 段和 Fig. 1e……”，如果涉及已解析的审稿意见或原始数据也请明确点出）。
+- 讲解风格要像真人导师坐在旁边指着屏幕答疑：先给直接结论，再顺着实验逻辑或长难句结构讲清原因，语气自然口语化、易听懂（不要长篇堆砌生硬翻译或枯燥列表），通常控制在 150~350 字（除非学生要求详细展开）。
+
+【当前论文索引】
+标题：《${paper.title}》（${paper.journal}）
+图表清单：
+${figLines.join('\n\n') || '（无图表）'}
+
+带 ID 编号的论文段落：
+${paraLines.join('\n\n')}
+${supplementalDigest}
+${gazeBlock}`;
+
+  const msgs: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
+
+  for (const h of history.slice(-6)) {
+    msgs.push({ role: h.role, content: h.content });
+  }
+  msgs.push({ role: 'user', content: question });
+  return msgs;
+}
+
+

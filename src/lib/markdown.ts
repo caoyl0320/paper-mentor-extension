@@ -1,4 +1,4 @@
-import { ExtractedPaper, PaperAnalysisCache } from '../types/paper';
+import { ExtractedPaper, PaperAnalysisCache, PaperHighlightNote } from '../types/paper';
 
 function escapeHtml(text: string): string {
   return text
@@ -114,7 +114,8 @@ export function renderMarkdownToHtml(md: string): string {
 
 export function exportFullPaperMarkdown(
   paper: ExtractedPaper,
-  cache: PaperAnalysisCache
+  cache: PaperAnalysisCache,
+  annotations: PaperHighlightNote[] = []
 ): string {
   const parts: string[] = [];
   parts.push(`# ${paper.title}\n`);
@@ -166,6 +167,77 @@ export function exportFullPaperMarkdown(
 
   if (cache.labMeetingMarkdown) {
     parts.push(`# 四、组会汇报 PPT 提纲与口述讲稿\n\n${cache.labMeetingMarkdown}\n`);
+  }
+
+  if (cache.voiceHistory && cache.voiceHistory.length > 0) {
+    parts.push(`---\n\n# 五、语音导师答疑记录\n`);
+    for (const turn of cache.voiceHistory) {
+      const timeStr = new Date(turn.timestamp).toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      if (turn.role === 'user') {
+        const ctxNote = turn.contextSummary ? ` *(${turn.contextSummary})*` : '';
+        parts.push(`### 🙋 学生提问 (${timeStr})${ctxNote}\n\n${turn.content}\n`);
+      } else {
+        const locTags: string[] = [];
+        for (const pid of turn.locatedParagraphIds || []) {
+          const p = paper.paragraphs.find((item) => item.id === pid);
+          locTags.push(p ? `P${p.index} (${p.sectionTitle})` : pid);
+        }
+        for (const fid of turn.locatedFigureIds || []) {
+          const f = paper.figures.find((item) => item.id === fid);
+          locTags.push(f ? f.label : fid);
+        }
+        const locLine = locTags.length > 0 ? `> 🎯 **定位锚点**：${locTags.join(' · ')}\n\n` : '';
+        parts.push(`### 🧬 导师回答 (${timeStr})\n\n${locLine}${turn.content}\n`);
+      }
+    }
+  }
+
+  if (annotations.length > 0) {
+    const colorIcon: Record<string, string> = {
+      yellow: '🟡 重点',
+      green: '🟢 实验/数据',
+      blue: '🔵 机制/术语',
+      pink: '🩷 疑问/启发',
+    };
+    parts.push(`---\n\n# 六、我的网页划线与研读备注（共 ${annotations.length} 条）\n`);
+    for (const ann of annotations) {
+      const loc = ann.paragraphIndex
+        ? `P${ann.paragraphIndex}${ann.sectionTitle ? ' · ' + ann.sectionTitle : ''}`
+        : ann.sectionTitle || '正文';
+      parts.push(`### ${colorIcon[ann.color] || '🟡'} [${loc}]`);
+      parts.push(`> ${ann.exact}\n`);
+      if (ann.note) {
+        parts.push(`- **我的备注**：${ann.note}\n`);
+      }
+    }
+  }
+
+  const parsedMap = cache.parsedAttachments || {};
+  const hasAttachmentsInfo =
+    (paper.attachments && paper.attachments.length > 0) ||
+    (paper.accessions && paper.accessions.length > 0) ||
+    Object.keys(parsedMap).length > 0;
+
+  if (hasAttachmentsInfo) {
+    parts.push(`---\n\n# 七、审稿意见、附属材料与原始数据精讲\n`);
+    if (paper.accessions && paper.accessions.length > 0) {
+      parts.push(`## 公共数据库与代码仓库直链`);
+      for (const acc of paper.accessions) {
+        parts.push(`- **${acc.database}**: [${acc.accession}](${acc.url})`);
+      }
+      parts.push('');
+    }
+    for (const att of paper.attachments || []) {
+      parts.push(`## [${att.category}] ${att.title} (${att.fileType.toUpperCase()})`);
+      parts.push(`- **原文件直链**：${att.url}\n`);
+      const parsed = parsedMap[att.id];
+      if (parsed?.aiAnalysisMarkdown) {
+        parts.push(`${parsed.aiAnalysisMarkdown}\n`);
+      }
+    }
   }
 
   return parts.join('\n');

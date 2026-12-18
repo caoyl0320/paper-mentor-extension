@@ -238,7 +238,13 @@ ${descText}`;
       )) {
         return;
       }
-      const text = cleanText(pEl.textContent);
+      let rawParaText = pEl.textContent || "";
+      if (pEl.querySelector("[data-paper-mentor-injected]")) {
+        const clone = pEl.cloneNode(true);
+        clone.querySelectorAll("[data-paper-mentor-injected]").forEach((el) => el.remove());
+        rawParaText = clone.textContent || "";
+      }
+      const text = cleanText(rawParaText);
       if (text.length < 45) return;
       if (/^(©|Copyright\s|All rights reserved|Received\s+\d|Accepted\s+\d|Published\s+online)/i.test(text)) {
         return;
@@ -338,6 +344,218 @@ ${descText}`;
     }
     return paragraphs;
   }
+  function detectFileType(url, textHint) {
+    const target = (url.split("?")[0] + " " + textHint).toLowerCase();
+    if (/\.pdf(\b|$)|download\s+pdf/.test(target)) return "pdf";
+    if (/\.xlsx?(\b|$)|download\s+xlsx?/.test(target)) return "xlsx";
+    if (/\.(csv|tsv)(\b|$)/.test(target)) return "csv";
+    if (/\.docx?(\b|$)/.test(target)) return "docx";
+    if (/\.zip(\b|$)/.test(target)) return "zip";
+    if (/\.(mp4|mov|avi|webm)(\b|$)|download\s+mp4/.test(target)) return "video";
+    return "external";
+  }
+  function classifyAttachmentCategory(sectionName, title, url, fileType) {
+    const combined = `${sectionName} ${title} ${url}`.toLowerCase();
+    if (/peer[\s_-]?review|reviewer|decision[\s_-]?letter|author[\s_-]?response|transparent/.test(combined)) {
+      return "peer_review";
+    }
+    if (/reporting[\s_-]?summary|mdar|checklist/.test(combined)) {
+      return "reporting_summary";
+    }
+    if (/source[\s_-]?data|raw[\s_-]?data/.test(combined) || fileType === "xlsx" || fileType === "csv") {
+      return "source_data";
+    }
+    if (fileType === "video" || /\bmovie\b|\bvideo\b/.test(combined)) {
+      return "media";
+    }
+    if (/(github\.com|gitlab\.com|zenodo\.org|figshare\.com|dryad)/.test(url.toLowerCase())) {
+      return "code_data_repo";
+    }
+    return "supplementary";
+  }
+  function cleanAttachmentTitle(raw, fallback) {
+    let t = cleanText(raw).replace(/\(\s*(?:download|view)\s+(?:pdf|xlsx?|csv|mp4|zip|docx?|file)[^)]*\)/gi, "").replace(/\s*\b(?:download|open)\s+(?:pdf|xlsx?|csv|mp4|zip)\b\s*$/i, "").trim();
+    if (!t || /^(download|pdf|file|link|here|click here)$/i.test(t)) {
+      t = cleanText(fallback) || t || "Supplementary File";
+    }
+    return t.slice(0, 140);
+  }
+  function isMainArticlePdfLink(href, pageUrl) {
+    const cleanHref = href.split("?")[0].split("#")[0].replace(/\/+$/, "");
+    const cleanPage = pageUrl.split("?")[0].split("#")[0].replace(/\/+$/, "");
+    if (!cleanHref.toLowerCase().endsWith(".pdf")) return false;
+    if (cleanHref === `${cleanPage}.pdf` || cleanHref.includes(`${cleanPage}.pdf`)) return true;
+    if (/\/articles\/[^/]+\.pdf$/i.test(cleanHref) && !/MOESM|supp/i.test(cleanHref)) return true;
+    if (/\/doi\/pdf\//i.test(cleanHref) && !/suppl/i.test(cleanHref)) return true;
+    return false;
+  }
+  function extractSectionTextByTitle(doc, titleRegex) {
+    const parts = [];
+    const sections = Array.from(doc.querySelectorAll("section[data-title], article section, main section"));
+    for (const sec of sections) {
+      const dt = cleanText(sec.getAttribute("data-title"));
+      const h = cleanText(sec.querySelector(":scope > h2, :scope > h3, .c-article-section__title")?.textContent);
+      const label = dt || h;
+      if (label && titleRegex.test(label)) {
+        const ps = Array.from(sec.querySelectorAll("p")).map((p) => cleanText(p.textContent)).filter((t) => t.length > 5);
+        if (ps.length > 0) {
+          parts.push(ps.join("\n"));
+        }
+      }
+    }
+    return Array.from(new Set(parts)).join("\n\n");
+  }
+  function extractAccessions(doc, dataText, codeText, pageUrl) {
+    const map = /* @__PURE__ */ new Map();
+    const addAcc = (database, accession, url, context) => {
+      const key = `${database}:${accession.toUpperCase()}`;
+      if (!map.has(key)) {
+        map.set(key, { database, accession, url, context });
+      }
+    };
+    const combinedText = `${dataText}
+${codeText}`;
+    let m;
+    const empiarRe = /\b(EMPIAR-\d{4,})\b/gi;
+    while ((m = empiarRe.exec(combinedText)) !== null) {
+      const id = m[1].toUpperCase();
+      addAcc("EMPIAR", id, `https://www.ebi.ac.uk/empiar/${id}/`);
+    }
+    const emdbRe = /\b(EMD-\d{4,})\b/gi;
+    while ((m = emdbRe.exec(combinedText)) !== null) {
+      const id = m[1].toUpperCase();
+      addAcc("EMDB", id, `https://www.ebi.ac.uk/emdb/${id}`);
+    }
+    const pdbTextRe = /\bPDB(?:\s+IDs?|\s+codes?|\s*[:#])?\s*([1-9][A-Za-z0-9]{3})\b/gi;
+    while ((m = pdbTextRe.exec(combinedText)) !== null) {
+      const id = m[1].toUpperCase();
+      addAcc("PDB", id, `https://www.rcsb.org/structure/${id}`);
+    }
+    const anchors = Array.from(doc.querySelectorAll("a[href]"));
+    for (const a of anchors) {
+      const href = toAbsoluteUrl(a.getAttribute("href"), pageUrl);
+      if (!href) continue;
+      const pdbLink = href.match(/doi\.org\/10\.2210\/pdb([A-Za-z0-9]{4})\/pdb/i) || href.match(/rcsb\.org\/structure\/([A-Za-z0-9]{4})/i);
+      if (pdbLink) {
+        const id = pdbLink[1].toUpperCase();
+        addAcc("PDB", id, `https://www.rcsb.org/structure/${id}`, cleanText(a.textContent));
+        continue;
+      }
+      if (/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(href) && !/nature|springer|elsevier|wiley/i.test(href)) {
+        const repoMatch = href.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+        if (repoMatch) {
+          addAcc("GitHub", repoMatch[1].replace(/\.git$/, ""), href);
+        }
+        continue;
+      }
+      if (/zenodo\.org\/records?\/\d+/i.test(href)) {
+        const zMatch = href.match(/records?\/(\d+)/i);
+        if (zMatch) addAcc("Zenodo", `zenodo.${zMatch[1]}`, href);
+      }
+    }
+    const geoRe = /\b(GSE\d{4,}|GSM\d{4,})\b/g;
+    while ((m = geoRe.exec(combinedText)) !== null) {
+      addAcc("NCBI GEO", m[1], `https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${m[1]}`);
+    }
+    const bpRe = /\b(PRJNA\d+|PRJEB\d+|PRJDB\d+)\b/g;
+    while ((m = bpRe.exec(combinedText)) !== null) {
+      addAcc("BioProject", m[1], `https://www.ncbi.nlm.nih.gov/bioproject/${m[1]}`);
+    }
+    const pxRe = /\b(PXD\d{5,})\b/g;
+    while ((m = pxRe.exec(combinedText)) !== null) {
+      addAcc("ProteomeXchange", m[1], `https://proteomecentral.proteomexchange.org/cgi/GetDataset?ID=${m[1]}`);
+    }
+    return Array.from(map.values());
+  }
+  function extractAttachmentsAndDataSections(doc, pageUrl) {
+    const dataAvailabilityText = extractSectionTextByTitle(
+      doc,
+      /^(data\s+availability|data\s+and\s+code\s+availability|availability\s+of\s+data)/i
+    );
+    const codeAvailabilityText = extractSectionTextByTitle(doc, /^code\s+availability/i);
+    const peerReviewHtmlText = extractSectionTextByTitle(
+      doc,
+      /^(peer\s+review(\s+information)?|decision\s+letter|author\s+response)/i
+    );
+    const seenUrls = /* @__PURE__ */ new Set();
+    const attachments = [];
+    const registerAnchor = (a, sectionLabel) => {
+      const rawHref = a.getAttribute("href");
+      if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return;
+      const absUrl = toAbsoluteUrl(rawHref, pageUrl);
+      if (!absUrl || seenUrls.has(absUrl)) return;
+      if (absUrl.split("#")[0].split("?")[0] === pageUrl.split("#")[0].split("?")[0]) return;
+      if (isMainArticlePdfLink(absUrl, pageUrl)) return;
+      const linkText = cleanText(a.textContent);
+      const trackLabel = cleanText(a.getAttribute("data-track-label"));
+      const fileType = detectFileType(absUrl, `${linkText} ${trackLabel}`);
+      const looksLikeAttachmentUrl = /(MOESM\d+|\/esm\/|mmc\d+\.|suppl|peer[-_ ]?review|source[-_ ]?data|reporting[-_ ]?summary|static-content\.springer)/i.test(
+        absUrl
+      ) || ["pdf", "xlsx", "csv", "docx", "zip", "video"].includes(fileType);
+      if (!looksLikeAttachmentUrl && !/(github\.com|zenodo\.org|figshare\.com)/i.test(absUrl)) {
+        return;
+      }
+      if (fileType === "external" && !/(MOESM|suppl|peer[-_ ]?review|source[-_ ]?data|zenodo|figshare|github)/i.test(absUrl)) {
+        return;
+      }
+      seenUrls.add(absUrl);
+      const parentItem = a.closest('[data-test="supp-item"], .c-article-supplementary__item, li, tr, div');
+      const fallbackHeading = cleanText(parentItem?.querySelector("h3, h4, .caption, strong")?.textContent) || trackLabel || sectionLabel;
+      const title = cleanAttachmentTitle(linkText, fallbackHeading);
+      const category = classifyAttachmentCategory(sectionLabel, title, absUrl, fileType);
+      const parseSupported = fileType === "pdf" || fileType === "xlsx" || fileType === "csv";
+      attachments.push({
+        id: `att-${attachments.length + 1}`,
+        category,
+        title,
+        url: absUrl,
+        fileType,
+        description: sectionLabel || void 0,
+        parseSupported
+      });
+    };
+    const explicitContainers = Array.from(
+      doc.querySelectorAll(
+        'section[data-title*="Supplementary" i], section[data-title*="Source data" i], section[data-title*="Peer review" i], [data-test="supplementary-info"], .c-article-supplementary__item, .Appendices, .supplementary-material, .supporting-information, #supplementary-materials, #peer-review-section'
+      )
+    );
+    for (const container of explicitContainers) {
+      const secEl = container.closest("section[data-title]");
+      const sectionLabel = cleanText(secEl?.getAttribute("data-title")) || cleanText(container.querySelector("h2, h3")?.textContent) || "Supplementary";
+      const links = Array.from(container.querySelectorAll("a[href]"));
+      for (const a of links) {
+        registerAnchor(a, sectionLabel);
+      }
+    }
+    const articleLinks = Array.from(doc.querySelectorAll("article a[href], main a[href]"));
+    for (const a of articleLinks) {
+      const href = a.getAttribute("href") || "";
+      if (/(MOESM\d+|\/esm\/|mmc\d+\.|peer[-_ ]?review|source[-_ ]?data|\.(xlsx?|csv|tsv|mp4|mov|zip)(\?|$))/i.test(
+        href
+      ) || a.hasAttribute("data-supp-info-link") || a.getAttribute("data-test") === "supp-info-link") {
+        const secEl = a.closest("section");
+        const secLabel = cleanText(secEl?.getAttribute("data-title")) || cleanText(secEl?.querySelector("h2, h3")?.textContent) || "Article Resource";
+        registerAnchor(a, secLabel);
+      }
+    }
+    const priorityOrder = {
+      peer_review: 1,
+      source_data: 2,
+      reporting_summary: 3,
+      supplementary: 4,
+      media: 5,
+      code_data_repo: 6
+    };
+    attachments.sort((a, b) => priorityOrder[a.category] - priorityOrder[b.category]);
+    const accessions = extractAccessions(doc, dataAvailabilityText, codeAvailabilityText, pageUrl);
+    return {
+      attachments,
+      accessions,
+      dataAvailabilityText,
+      codeAvailabilityText,
+      peerReviewHtmlText
+    };
+  }
   function extractPaperFromDocument(doc, pageUrl) {
     let hostname = "";
     try {
@@ -367,6 +585,7 @@ ${descText}`;
     const authors = extractAuthors(doc);
     const figures = extractFigures(doc, pageUrl);
     const paragraphs = extractStructuredParagraphs(doc, figures);
+    const extra = extractAttachmentsAndDataSections(doc, pageUrl);
     const abstractParas = paragraphs.filter((p) => p.sectionCategory === "abstract");
     const abstractText = abstractParas.map((p) => p.text).join("\n\n") || extractMeta(doc, ["dc.description", "citation_abstract", "description", "og:description"]) || (paragraphs[0]?.text ?? "");
     const normalizedUrl = pageUrl.split("#")[0].split("?")[0];
@@ -384,11 +603,293 @@ ${descText}`;
       abstractText,
       paragraphs,
       figures,
+      attachments: extra.attachments,
+      accessions: extra.accessions,
+      dataAvailabilityText: extra.dataAvailabilityText,
+      codeAvailabilityText: extra.codeAvailabilityText,
+      peerReviewHtmlText: extra.peerReviewHtmlText,
       extractedAt: Date.now()
     };
   }
 
+  // src/content/highlighter.ts
+  var RANGE_START_TO_START = 0;
+  var RANGE_START_TO_END = 1;
+  var RANGE_END_TO_END = 2;
+  var RANGE_END_TO_START = 3;
+  function safeCssEscape(val) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(val);
+    }
+    return val.replace(/["\\]/g, "\\$&");
+  }
+  function collectOriginalTextNodes(container, doc) {
+    const walker = doc.createTreeWalker(
+      container,
+      4
+      /* NodeFilter.SHOW_TEXT */
+    );
+    const segments = [];
+    const parts = [];
+    let cursor = 0;
+    let current = walker.nextNode();
+    while (current) {
+      const tNode = current;
+      const parentEl = tNode.parentElement;
+      if (parentEl && !parentEl.closest("[data-paper-mentor-injected]")) {
+        const len = tNode.data.length;
+        if (len > 0) {
+          segments.push({ node: tNode, start: cursor, end: cursor + len });
+          parts.push(tNode.data);
+          cursor += len;
+        }
+      }
+      current = walker.nextNode();
+    }
+    return { segments, fullText: parts.join("") };
+  }
+  function serializeRangeToHighlight(range, doc, params) {
+    if (range.collapsed) return null;
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+    if (startEl?.closest("[data-paper-mentor-injected]") || endEl?.closest("[data-paper-mentor-injected]")) {
+      return null;
+    }
+    const ancestorEl = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    const paraEl = ancestorEl?.closest("[data-paper-mentor-pid]") || null;
+    const container = paraEl || doc.querySelector('article, main, [role="main"]') || doc.body;
+    if (!container) return null;
+    const { segments, fullText } = collectOriginalTextNodes(container, doc);
+    if (segments.length === 0) return null;
+    let selStart = -1;
+    let selEnd = -1;
+    for (const seg of segments) {
+      const nodeRange = doc.createRange();
+      nodeRange.selectNodeContents(seg.node);
+      if (range.compareBoundaryPoints(RANGE_END_TO_START, nodeRange) >= 0) {
+        continue;
+      }
+      if (range.compareBoundaryPoints(RANGE_START_TO_END, nodeRange) <= 0) {
+        break;
+      }
+      const localStart = range.compareBoundaryPoints(RANGE_START_TO_START, nodeRange) <= 0 ? 0 : range.startContainer === seg.node ? range.startOffset : 0;
+      const localEnd = range.compareBoundaryPoints(RANGE_END_TO_END, nodeRange) >= 0 ? seg.node.data.length : range.endContainer === seg.node ? range.endOffset : seg.node.data.length;
+      if (selStart === -1) {
+        selStart = seg.start + localStart;
+      }
+      selEnd = seg.start + localEnd;
+    }
+    if (selStart < 0 || selEnd <= selStart) return null;
+    while (selStart < selEnd && /\s/.test(fullText[selStart])) selStart++;
+    while (selEnd > selStart && /\s/.test(fullText[selEnd - 1])) selEnd--;
+    const exact = fullText.slice(selStart, selEnd);
+    if (exact.trim().length < 2) return null;
+    const prefix = fullText.slice(Math.max(0, selStart - 32), selStart);
+    const suffix = fullText.slice(selEnd, Math.min(fullText.length, selEnd + 32));
+    const paragraphId = paraEl?.getAttribute("data-paper-mentor-pid") || void 0;
+    const matchedPara = paragraphId ? params.paragraphs?.find((p) => p.id === paragraphId) : void 0;
+    const now = Date.now();
+    return {
+      id: `hl-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      cacheKey: params.cacheKey,
+      paragraphId,
+      paragraphIndex: matchedPara?.index,
+      sectionTitle: matchedPara?.sectionTitle,
+      startOffset: selStart,
+      endOffset: selEnd,
+      exact,
+      prefix,
+      suffix,
+      color: params.color,
+      note: (params.note || "").trim(),
+      createdAt: now,
+      updatedAt: now
+    };
+  }
+  function commonSuffixLen(a, b) {
+    let count = 0;
+    const max = Math.min(a.length, b.length);
+    while (count < max && a[a.length - 1 - count] === b[b.length - 1 - count]) {
+      count++;
+    }
+    return count;
+  }
+  function commonPrefixLen(a, b) {
+    let count = 0;
+    const max = Math.min(a.length, b.length);
+    while (count < max && a[count] === b[count]) {
+      count++;
+    }
+    return count;
+  }
+  function findBestMatchOffsets(fullText, item) {
+    if (item.startOffset >= 0 && item.endOffset <= fullText.length && fullText.slice(item.startOffset, item.endOffset) === item.exact) {
+      return { start: item.startOffset, end: item.endOffset };
+    }
+    const candidates = [];
+    let searchPos = 0;
+    while (searchPos < fullText.length) {
+      const foundIdx = fullText.indexOf(item.exact, searchPos);
+      if (foundIdx === -1) break;
+      const foundEnd = foundIdx + item.exact.length;
+      const actualPrefix = fullText.slice(Math.max(0, foundIdx - 32), foundIdx);
+      const actualSuffix = fullText.slice(foundEnd, Math.min(fullText.length, foundEnd + 32));
+      let score = 0;
+      if (item.prefix) score += commonSuffixLen(item.prefix, actualPrefix) * 2;
+      if (item.suffix) score += commonPrefixLen(item.suffix, actualSuffix) * 2;
+      score -= Math.min(20, Math.abs(foundIdx - item.startOffset) / 50);
+      candidates.push({ start: foundIdx, end: foundEnd, score });
+      searchPos = foundIdx + 1;
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.score - a.score);
+      return { start: candidates[0].start, end: candidates[0].end };
+    }
+    const compactTarget = item.exact.replace(/\s+/g, "");
+    if (compactTarget.length >= 4) {
+      const indexMap = [];
+      const compactChars = [];
+      for (let i = 0; i < fullText.length; i++) {
+        if (!/\s/.test(fullText[i])) {
+          indexMap.push(i);
+          compactChars.push(fullText[i]);
+        }
+      }
+      const compactFull = compactChars.join("");
+      const cIdx = compactFull.indexOf(compactTarget);
+      if (cIdx !== -1) {
+        const start = indexMap[cIdx];
+        const end = indexMap[cIdx + compactTarget.length - 1] + 1;
+        return { start, end };
+      }
+    }
+    return null;
+  }
+  function removeHighlightFromDom(highlightId, doc) {
+    const escaped = safeCssEscape(highlightId);
+    doc.querySelectorAll(`[data-hl-note-for="${escaped}"]`).forEach((el) => el.remove());
+    const marks = Array.from(doc.querySelectorAll(`mark.pm-user-highlight[data-hl-id="${escaped}"]`));
+    for (const mark of marks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      while (mark.firstChild) {
+        parent.insertBefore(mark.firstChild, mark);
+      }
+      parent.removeChild(mark);
+      if (typeof parent.normalize === "function") {
+        parent.normalize();
+      }
+    }
+  }
+  function applyHighlightToDom(item, doc) {
+    removeHighlightFromDom(item.id, doc);
+    const containers = [];
+    if (item.paragraphId) {
+      const primary = doc.querySelector(`[data-paper-mentor-pid="${safeCssEscape(item.paragraphId)}"]`);
+      if (primary) containers.push(primary);
+    }
+    const fallbackRoot = doc.querySelector('article, main, [role="main"]') || doc.body;
+    if (fallbackRoot && !containers.includes(fallbackRoot)) {
+      containers.push(fallbackRoot);
+    }
+    for (const container of containers) {
+      const { segments, fullText } = collectOriginalTextNodes(container, doc);
+      const match = findBestMatchOffsets(fullText, item);
+      if (!match) continue;
+      const intersecting = segments.filter((seg) => seg.end > match.start && seg.start < match.end).map((seg) => ({
+        node: seg.node,
+        localStart: Math.max(0, match.start - seg.start),
+        localEnd: Math.min(seg.node.data.length, match.end - seg.start)
+      })).filter((slice) => slice.localEnd > slice.localStart);
+      if (intersecting.length === 0) continue;
+      const insertedMarks = [];
+      for (let i = intersecting.length - 1; i >= 0; i--) {
+        const slice = intersecting[i];
+        let targetNode = slice.node;
+        if (slice.localEnd < targetNode.data.length) {
+          targetNode.splitText(slice.localEnd);
+        }
+        if (slice.localStart > 0) {
+          targetNode = targetNode.splitText(slice.localStart);
+        }
+        const mark = doc.createElement("mark");
+        mark.className = `pm-user-highlight pm-hl-${item.color}`;
+        mark.setAttribute("data-hl-id", item.id);
+        if (item.note) {
+          mark.setAttribute("title", `📝 ${item.note}`);
+        }
+        const parent = targetNode.parentNode;
+        if (parent) {
+          parent.replaceChild(mark, targetNode);
+          mark.appendChild(targetNode);
+          insertedMarks.unshift(mark);
+        }
+      }
+      if (insertedMarks.length > 0 && item.note.trim()) {
+        const lastMark = insertedMarks[insertedMarks.length - 1];
+        const pill = doc.createElement("span");
+        pill.className = `pm-hl-note-pill pm-hl-pill-${item.color}`;
+        pill.setAttribute("data-hl-note-for", item.id);
+        pill.setAttribute("data-paper-mentor-injected", "true");
+        pill.setAttribute("title", `点击查看或编辑备注：
+${item.note}`);
+        const preview = item.note.trim().length > 18 ? item.note.trim().slice(0, 18) + "…" : item.note.trim();
+        pill.textContent = `📝 ${preview}`;
+        lastMark.insertAdjacentElement("afterend", pill);
+      }
+      return true;
+    }
+    return false;
+  }
+  function restoreAllHighlightsToDom(items, doc) {
+    let restored = 0;
+    for (const item of items) {
+      if (applyHighlightToDom(item, doc)) {
+        restored++;
+      }
+    }
+    return restored;
+  }
+
+  // src/lib/storage.ts
+  var ANNOTATIONS_PREFIX = "paper_mentor_notes_v1:";
+  function getAnnotationsStorageKey(cacheKey) {
+    return ANNOTATIONS_PREFIX + cacheKey;
+  }
+  async function loadPaperAnnotations(cacheKey) {
+    const key = getAnnotationsStorageKey(cacheKey);
+    const res = await chrome.storage.local.get(key);
+    const list = res[key];
+    return Array.isArray(list) ? list : [];
+  }
+  async function savePaperAnnotations(cacheKey, notes) {
+    const key = getAnnotationsStorageKey(cacheKey);
+    await chrome.storage.local.set({ [key]: notes });
+  }
+  async function upsertPaperAnnotation(cacheKey, item) {
+    const notes = await loadPaperAnnotations(cacheKey);
+    const idx = notes.findIndex((n) => n.id === item.id);
+    if (idx >= 0) {
+      notes[idx] = { ...item, updatedAt: Date.now() };
+    } else {
+      notes.push(item);
+    }
+    await savePaperAnnotations(cacheKey, notes);
+    return notes;
+  }
+  async function deletePaperAnnotation(cacheKey, highlightId) {
+    const notes = await loadPaperAnnotations(cacheKey);
+    const filtered = notes.filter((n) => n.id !== highlightId);
+    await savePaperAnnotations(cacheKey, filtered);
+    return filtered;
+  }
+
   // src/content/index.ts
+  var cachedFiguresMap = /* @__PURE__ */ new Map();
+  var currentPaperCacheKey = "";
+  var currentPaperParagraphs = [];
+  var currentAnnotations = [];
+  var pendingSelectionRange = null;
   var ACADEMIC_HOSTS = [
     "nature.com",
     "springer.com",
@@ -530,21 +1031,50 @@ ${descText}`;
   function escapeHtml(str) {
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
+  async function syncHighlightsOnPage(cacheKey) {
+    if (!cacheKey) return;
+    try {
+      currentAnnotations = await loadPaperAnnotations(cacheKey);
+      restoreAllHighlightsToDom(currentAnnotations, document);
+    } catch {
+    }
+  }
   function enhancePageFiguresAndFloatingPill() {
     if (!isLikelyAcademicPaperPage()) return;
     const paper = extractPaperFromDocument(document, location.href);
     if (paper.paragraphs.length < 3 && paper.figures.length === 0) return;
-    if (!document.getElementById("pm-floating-launcher")) {
+    currentPaperCacheKey = paper.cacheKey;
+    currentPaperParagraphs = paper.paragraphs;
+    cachedFiguresMap.clear();
+    for (const f of paper.figures) {
+      cachedFiguresMap.set(f.id, f);
+    }
+    syncHighlightsOnPage(paper.cacheKey);
+    if (!document.getElementById("pm-floating-dock")) {
+      const dock = document.createElement("div");
+      dock.id = "pm-floating-dock";
+      dock.setAttribute("data-paper-mentor-injected", "true");
+      const voiceBtn = document.createElement("button");
+      voiceBtn.id = "pm-floating-voice-btn";
+      voiceBtn.type = "button";
+      voiceBtn.innerHTML = "<span>🎙️ 语音问导师</span>";
+      voiceBtn.title = "打开 PaperMentor 语音导师，看图/划词直接开口提问";
+      voiceBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "voice" }).catch(() => {
+        });
+      });
       const pill = document.createElement("button");
       pill.id = "pm-floating-launcher";
       pill.type = "button";
-      pill.setAttribute("data-paper-mentor-injected", "true");
-      pill.innerHTML = `<span>🧬 AI 论文导师精读</span><small>${paper.figures.length} 图 · ${paper.paragraphs.length} 段</small>`;
+      const attPart = paper.attachments.length > 0 ? ` · ${paper.attachments.length} 附件` : "";
+      pill.innerHTML = `<span>🧬 AI 论文导师精读</span><small>${paper.figures.length} 图 · ${paper.paragraphs.length} 段${attPart}</small>`;
       pill.addEventListener("click", () => {
         chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" }).catch(() => {
         });
       });
-      document.body.appendChild(pill);
+      dock.appendChild(voiceBtn);
+      dock.appendChild(pill);
+      document.body.appendChild(dock);
     }
     for (const fig of paper.figures) {
       const figEl = document.querySelector(`[data-paper-mentor-fid="${CSS.escape(fig.id)}"]`);
@@ -606,15 +1136,382 @@ ${descText}`;
     setTimeout(() => el.classList.remove("pm-highlight-pulse"), 3200);
     return true;
   }
+  function clearVoiceSpotlight() {
+    document.querySelectorAll(".pm-voice-spotlight").forEach((el) => {
+      el.classList.remove("pm-voice-spotlight");
+    });
+    document.querySelectorAll(".pm-voice-spotlight-tag").forEach((el) => el.remove());
+  }
+  function getReadingContext() {
+    const sel = window.getSelection();
+    const selectedText = sel ? sel.toString().trim().slice(0, 1200) : "";
+    let selectedParagraphId;
+    if (sel && sel.rangeCount > 0 && selectedText) {
+      const anchorEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+      const pNode = anchorEl?.closest("[data-paper-mentor-pid]");
+      const pid = pNode?.getAttribute("data-paper-mentor-pid");
+      if (pid) selectedParagraphId = pid;
+    }
+    const vh = window.innerHeight || 800;
+    const focusY = vh * 0.4;
+    const pCandidates = [];
+    document.querySelectorAll("[data-paper-mentor-pid]").forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < vh && rect.height > 0) {
+        const center = rect.top + rect.height / 2;
+        const dist = Math.abs(center - focusY);
+        const id = el.getAttribute("data-paper-mentor-pid");
+        if (id) pCandidates.push({ id, dist });
+      }
+    });
+    pCandidates.sort((a, b) => a.dist - b.dist);
+    const visibleParagraphIds = pCandidates.slice(0, 3).map((c) => c.id);
+    const fCandidates = [];
+    document.querySelectorAll("[data-paper-mentor-fid]").forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < vh && rect.height > 0) {
+        const center = rect.top + rect.height / 2;
+        const dist = Math.abs(center - focusY);
+        const id = el.getAttribute("data-paper-mentor-fid");
+        if (id) fCandidates.push({ id, dist });
+      }
+    });
+    fCandidates.sort((a, b) => a.dist - b.dist);
+    const visibleFigureIds = fCandidates.slice(0, 2).map((c) => c.id);
+    const lightboxTitleEl = document.querySelector("#pm-hd-lightbox-backdrop .pm-lb-title");
+    const activeLightboxTitle = lightboxTitleEl?.textContent?.trim() || void 0;
+    return {
+      selectedText,
+      selectedParagraphId,
+      visibleParagraphIds,
+      visibleFigureIds,
+      activeLightboxTitle
+    };
+  }
+  function locateAndSpotlightTargets(payload) {
+    clearVoiceSpotlight();
+    const pEls = [];
+    for (const pid of payload.paragraphIds || []) {
+      const el = document.querySelector(
+        `[data-paper-mentor-pid="${CSS.escape(pid)}"]`
+      );
+      if (el) pEls.push(el);
+    }
+    const fEls = [];
+    for (const fid of payload.figureIds || []) {
+      const el = document.querySelector(
+        `[data-paper-mentor-fid="${CSS.escape(fid)}"]`
+      );
+      if (el) fEls.push(el);
+    }
+    const allTargets = [...pEls, ...fEls];
+    for (const el of allTargets) {
+      el.classList.add("pm-voice-spotlight");
+    }
+    const primaryEl = pEls[0] || fEls[0];
+    if (primaryEl) {
+      const tag = document.createElement("div");
+      tag.className = "pm-voice-spotlight-tag";
+      tag.setAttribute("data-paper-mentor-injected", "true");
+      tag.innerHTML = `<span>🎙️ ${escapeHtml(payload.label || "导师正在讲解此处")}</span><button type="button" title="清除高亮">✕</button>`;
+      tag.querySelector("button")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        clearVoiceSpotlight();
+      });
+      primaryEl.insertAdjacentElement("beforebegin", tag);
+      primaryEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (payload.openFigureId && payload.openFigureId !== "none") {
+      let fig = cachedFiguresMap.get(payload.openFigureId);
+      if (!fig) {
+        const fresh = extractPaperFromDocument(document, location.href);
+        for (const f of fresh.figures) cachedFiguresMap.set(f.id, f);
+        fig = cachedFiguresMap.get(payload.openFigureId);
+      }
+      if (fig) {
+        openInPageHdLightbox(fig.highResUrl, fig.thumbUrl, fig.title, fig.caption);
+      }
+    }
+  }
+  function hideSelectionToolbar() {
+    document.getElementById("pm-selection-toolbar")?.remove();
+  }
+  function closeHighlightEditor() {
+    document.getElementById("pm-highlight-editor")?.remove();
+  }
+  function ensurePaperContextInitialized() {
+    if (currentPaperCacheKey) return;
+    const paper = extractPaperFromDocument(document, location.href);
+    currentPaperCacheKey = paper.cacheKey;
+    currentPaperParagraphs = paper.paragraphs;
+  }
+  async function createAndSaveHighlightFromPending(color, openNoteEditor) {
+    if (!pendingSelectionRange) return;
+    ensurePaperContextInitialized();
+    if (!currentPaperCacheKey) return;
+    const noteItem = serializeRangeToHighlight(pendingSelectionRange, document, {
+      cacheKey: currentPaperCacheKey,
+      color,
+      note: "",
+      paragraphs: currentPaperParagraphs
+    });
+    pendingSelectionRange = null;
+    window.getSelection()?.removeAllRanges();
+    hideSelectionToolbar();
+    if (!noteItem) return;
+    applyHighlightToDom(noteItem, document);
+    currentAnnotations = await upsertPaperAnnotation(currentPaperCacheKey, noteItem);
+    if (openNoteEditor) {
+      const markEl = document.querySelector(
+        `mark.pm-user-highlight[data-hl-id="${CSS.escape(noteItem.id)}"]`
+      );
+      if (markEl) {
+        openHighlightEditorPopover(noteItem, markEl);
+      }
+    }
+  }
+  function openHighlightEditorPopover(item, anchorEl) {
+    closeHighlightEditor();
+    hideSelectionToolbar();
+    const rect = anchorEl.getBoundingClientRect();
+    const top = Math.min(window.innerHeight - 230, Math.max(12, rect.bottom + 8));
+    const left = Math.min(window.innerWidth - 320, Math.max(12, rect.left));
+    const editor = document.createElement("div");
+    editor.id = "pm-highlight-editor";
+    editor.setAttribute("data-paper-mentor-injected", "true");
+    editor.style.top = `${top}px`;
+    editor.style.left = `${left}px`;
+    let selectedColor = item.color;
+    const colors = [
+      { key: "yellow", label: "重点", dot: "🟡" },
+      { key: "green", label: "实验", dot: "🟢" },
+      { key: "blue", label: "机制", dot: "🔵" },
+      { key: "pink", label: "疑问", dot: "🩷" }
+    ];
+    editor.innerHTML = `
+    <div class="pm-ed-head">
+      <span class="pm-ed-title">📝 划词备注 ${item.paragraphIndex ? `· P${item.paragraphIndex}` : ""}</span>
+      <div class="pm-ed-colors">
+        ${colors.map(
+      (c) => `<button type="button" class="pm-ed-color-btn ${c.key === selectedColor ? "active" : ""}" data-ed-color="${c.key}" title="${c.label}">${c.dot}</button>`
+    ).join("")}
+      </div>
+      <button type="button" class="pm-ed-close" title="关闭">✕</button>
+    </div>
+    <div class="pm-ed-quote">“${escapeHtml(item.exact.slice(0, 110))}${item.exact.length > 110 ? "…" : ""}”</div>
+    <textarea class="pm-ed-textarea" rows="3" placeholder="写下你的实验思考、思路拆解或疑问（自动持久保存，下次打开论文仍保留）...">${escapeHtml(item.note)}</textarea>
+    <div class="pm-ed-actions">
+      <button type="button" class="pm-ed-btn pm-ed-del">🗑️ 删除</button>
+      <button type="button" class="pm-ed-btn pm-ed-ask">🎙️ 问导师</button>
+      <button type="button" class="pm-ed-btn pm-ed-save">💾 保存备注</button>
+    </div>
+  `;
+    document.body.appendChild(editor);
+    const textarea = editor.querySelector(".pm-ed-textarea");
+    textarea.focus();
+    editor.querySelector(".pm-ed-close")?.addEventListener("click", closeHighlightEditor);
+    editor.querySelectorAll("[data-ed-color]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedColor = btn.getAttribute("data-ed-color") || "yellow";
+        editor.querySelectorAll("[data-ed-color]").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-ed-color") === selectedColor);
+        });
+      });
+    });
+    editor.querySelector(".pm-ed-save")?.addEventListener("click", async () => {
+      const updated = {
+        ...item,
+        color: selectedColor,
+        note: textarea.value.trim(),
+        updatedAt: Date.now()
+      };
+      applyHighlightToDom(updated, document);
+      currentAnnotations = await upsertPaperAnnotation(currentPaperCacheKey || item.cacheKey, updated);
+      closeHighlightEditor();
+    });
+    editor.querySelector(".pm-ed-del")?.addEventListener("click", async () => {
+      removeHighlightFromDom(item.id, document);
+      currentAnnotations = await deletePaperAnnotation(currentPaperCacheKey || item.cacheKey, item.id);
+      closeHighlightEditor();
+    });
+    editor.querySelector(".pm-ed-ask")?.addEventListener("click", () => {
+      const noteCtx = textarea.value.trim();
+      const prompt = noteCtx ? `请帮我结合上下文解释原文这句话：“${item.exact}”（我的笔记困惑：${noteCtx}）` : `请帮我结合原文定位解释这句话：“${item.exact}”`;
+      chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "voice", askText: prompt }).catch(() => {
+      });
+      closeHighlightEditor();
+    });
+  }
+  function showSelectionToolbar(range) {
+    hideSelectionToolbar();
+    const rect = range.getBoundingClientRect();
+    if (!rect || rect.width === 0 && rect.height === 0) return;
+    const top = Math.max(8, rect.top - 46);
+    const left = Math.min(window.innerWidth - 270, Math.max(10, rect.left + rect.width / 2 - 125));
+    const bar = document.createElement("div");
+    bar.id = "pm-selection-toolbar";
+    bar.setAttribute("data-paper-mentor-injected", "true");
+    bar.style.top = `${top}px`;
+    bar.style.left = `${left}px`;
+    bar.innerHTML = `
+    <button type="button" class="pm-sel-color" data-hl-color="yellow" title="黄色高亮（重点结论）">🟡</button>
+    <button type="button" class="pm-sel-color" data-hl-color="green" title="绿色高亮（实验/数据）">🟢</button>
+    <button type="button" class="pm-sel-color" data-hl-color="blue" title="蓝色高亮（机制/术语）">🔵</button>
+    <button type="button" class="pm-sel-color" data-hl-color="pink" title="粉色高亮（疑问/启发）">🩷</button>
+    <span class="pm-sel-sep"></span>
+    <button type="button" class="pm-sel-action" data-hl-act="note">📝 备注</button>
+    <button type="button" class="pm-sel-action pm-sel-ask" data-hl-act="ask">🎙️ 问导师</button>
+  `;
+    bar.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+    });
+    bar.querySelectorAll("[data-hl-color]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const color = btn.getAttribute("data-hl-color") || "yellow";
+        createAndSaveHighlightFromPending(color, false);
+      });
+    });
+    bar.querySelector('[data-hl-act="note"]')?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      createAndSaveHighlightFromPending("yellow", true);
+    });
+    bar.querySelector('[data-hl-act="ask"]')?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const txt = pendingSelectionRange?.toString().trim() || "";
+      hideSelectionToolbar();
+      if (txt) {
+        chrome.runtime.sendMessage({
+          type: "OPEN_SIDE_PANEL",
+          targetTab: "voice",
+          askText: `请帮我讲讲原文中这句话：“${txt.slice(0, 500)}”`
+        }).catch(() => {
+        });
+      }
+    });
+    document.body.appendChild(bar);
+  }
+  function setupHighlightInteractions() {
+    document.addEventListener("mouseup", (e) => {
+      const target = e.target;
+      if (target?.closest("[data-paper-mentor-injected]")) return;
+      if (target?.closest("input, textarea, select")) return;
+      if (!isLikelyAcademicPaperPage()) return;
+      window.setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+          hideSelectionToolbar();
+          return;
+        }
+        const txt = sel.toString().trim();
+        if (txt.length < 2) {
+          hideSelectionToolbar();
+          return;
+        }
+        const range = sel.getRangeAt(0);
+        const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        if (startEl?.closest("[data-paper-mentor-injected]")) return;
+        pendingSelectionRange = range.cloneRange();
+        showSelectionToolbar(range);
+      }, 15);
+    });
+    document.addEventListener("mousedown", (e) => {
+      const target = e.target;
+      if (!target?.closest("#pm-selection-toolbar")) {
+        hideSelectionToolbar();
+      }
+      if (!target?.closest("#pm-highlight-editor") && !target?.closest(".pm-user-highlight") && !target?.closest(".pm-hl-note-pill")) {
+        closeHighlightEditor();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      const target = e.target;
+      const markEl = target?.closest(".pm-user-highlight");
+      const pillEl = target?.closest(".pm-hl-note-pill");
+      const hlId = markEl?.getAttribute("data-hl-id") || pillEl?.getAttribute("data-hl-note-for");
+      if (!hlId) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 1) return;
+      const item = currentAnnotations.find((a) => a.id === hlId);
+      if (item && (markEl || pillEl)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openHighlightEditorPopover(item, markEl || pillEl);
+      }
+    });
+    if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "local" || !currentPaperCacheKey) return;
+        const key = getAnnotationsStorageKey(currentPaperCacheKey);
+        if (!changes[key]) return;
+        const nextList = Array.isArray(changes[key].newValue) ? changes[key].newValue : [];
+        const nextIds = new Set(nextList.map((n) => n.id));
+        for (const oldItem of currentAnnotations) {
+          if (!nextIds.has(oldItem.id)) {
+            removeHighlightFromDom(oldItem.id, document);
+          }
+        }
+        currentAnnotations = nextList;
+        restoreAllHighlightsToDom(currentAnnotations, document);
+      });
+    }
+  }
+  function arrayBufferToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    const chunkSize = 32768;
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode(...sub);
+    }
+    return btoa(binary);
+  }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "EXTRACT_PAPER") {
       try {
         const paper = extractPaperFromDocument(document, location.href);
+        currentPaperCacheKey = paper.cacheKey;
+        currentPaperParagraphs = paper.paragraphs;
+        cachedFiguresMap.clear();
+        for (const f of paper.figures) cachedFiguresMap.set(f.id, f);
         enhancePageFiguresAndFloatingPill();
         sendResponse({ ok: true, paper });
       } catch (err) {
         sendResponse({ ok: false, error: String(err) });
       }
+      return true;
+    }
+    if (message?.type === "GET_READING_CONTEXT") {
+      sendResponse({ ok: true, context: getReadingContext() });
+      return true;
+    }
+    if (message?.type === "LOCATE_TARGETS") {
+      locateAndSpotlightTargets(message);
+      sendResponse({ ok: true });
+      return true;
+    }
+    if (message?.type === "CLEAR_SPOTLIGHT") {
+      clearVoiceSpotlight();
+      sendResponse({ ok: true });
+      return true;
+    }
+    if (message?.type === "SCROLL_TO_HIGHLIGHT") {
+      const found = scrollAndHighlightElement(
+        `mark.pm-user-highlight[data-hl-id="${CSS.escape(message.highlightId)}"]`
+      );
+      sendResponse({ ok: found });
+      return true;
+    }
+    if (message?.type === "FETCH_ATTACHMENT_BASE64") {
+      fetch(message.url, { credentials: "include" }).then((resp) => {
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return resp.arrayBuffer();
+      }).then((buf) => {
+        sendResponse({ ok: true, base64: arrayBufferToBase64(buf) });
+      }).catch((err) => {
+        sendResponse({ ok: false, error: String(err) });
+      });
       return true;
     }
     if (message?.type === "SCROLL_TO_PARAGRAPH") {
@@ -656,10 +1553,17 @@ ${descText}`;
     }
     return false;
   });
+  setupHighlightInteractions();
   setTimeout(() => {
     try {
       enhancePageFiguresAndFloatingPill();
     } catch {
     }
   }, 900);
+  setTimeout(() => {
+    try {
+      enhancePageFiguresAndFloatingPill();
+    } catch {
+    }
+  }, 2500);
 })();

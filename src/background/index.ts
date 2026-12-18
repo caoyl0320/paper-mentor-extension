@@ -11,10 +11,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     const windowId = sender.tab?.windowId;
     if (tabId && chrome.sidePanel?.open) {
-      // Store pending figure focus request if user clicked "AI 精讲此图" on a specific figure in the journal page
       if (message.figureId) {
         chrome.storage.session
           ?.set({ pendingFocusFigureId: message.figureId, pendingFocusTimestamp: Date.now() })
+          .catch(() => {});
+      }
+      if (message.targetTab) {
+        chrome.storage.session
+          ?.set({ pendingTargetTab: message.targetTab, pendingFocusTimestamp: Date.now() })
+          .catch(() => {});
+      }
+      if (message.askText) {
+        chrome.storage.session
+          ?.set({ pendingAskText: message.askText, pendingFocusTimestamp: Date.now() })
           .catch(() => {});
       }
       chrome.sidePanel
@@ -28,6 +37,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 tabId,
               }).catch(() => {});
             }, 350);
+          }
+          if (message.targetTab) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: 'SWITCH_TAB_IN_PANEL',
+                targetTab: message.targetTab,
+                tabId,
+              }).catch(() => {});
+            }, 350);
+          }
+          if (message.askText) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: 'ASK_MENTOR_ABOUT_TEXT',
+                text: message.askText,
+                tabId,
+              }).catch(() => {});
+            }, 380);
           }
           sendResponse({ ok: true });
         })
