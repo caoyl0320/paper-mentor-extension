@@ -153,10 +153,82 @@ export async function loadPaperCache(cacheKey: string): Promise<PaperAnalysisCac
   return res[key] || null;
 }
 
+const HEAVY_INLINE_IMAGE_THRESHOLD = 200_000;
+
+function isQuotaExceededError(err: unknown): boolean {
+  const msg = String((err as Error)?.message || err || '').toLowerCase();
+  return msg.includes('quota') || msg.includes('kquotabytes') || msg.includes('quota_bytes');
+}
+
+/**
+ * Returns a shallow clone of `cache` with oversized inline `figureDataUrl` strings
+ * removed from `pptDeck.slides`, keeping `figureImageUrl`, all slide text, speaker notes,
+ * author profile, and all other cache fields intact.
+ */
+export function stripHeavyImagesFromCache(cache: PaperAnalysisCache): PaperAnalysisCache {
+  if (!cache.pptDeck || !Array.isArray(cache.pptDeck.slides)) {
+    return cache;
+  }
+  const slides = cache.pptDeck.slides.map((slide) => {
+    if (
+      typeof slide.figureDataUrl === 'string' &&
+      slide.figureDataUrl.length > HEAVY_INLINE_IMAGE_THRESHOLD
+    ) {
+      const { figureDataUrl: _omitted, ...rest } = slide;
+      return rest;
+    }
+    return slide;
+  });
+  return {
+    ...cache,
+    pptDeck: {
+      ...cache.pptDeck,
+      slides,
+    },
+  };
+}
+
+async function evictOldestOtherPaperCaches(keepKey: string): Promise<number> {
+  const all = await chrome.storage.local.get(null);
+  const candidates: Array<{ key: string; updatedAt: number }> = [];
+  for (const [k, v] of Object.entries(all)) {
+    if (!k.startsWith(CACHE_PREFIX) || k === keepKey) continue;
+    const updatedAt = typeof (v as PaperAnalysisCache)?.updatedAt === 'number'
+      ? (v as PaperAnalysisCache).updatedAt
+      : 0;
+    candidates.push({ key: k, updatedAt });
+  }
+  if (candidates.length === 0) return 0;
+  candidates.sort((a, b) => a.updatedAt - b.updatedAt);
+  const toRemove = candidates.map((c) => c.key);
+  await chrome.storage.local.remove(toRemove);
+  return toRemove.length;
+}
+
 export async function savePaperCache(cache: PaperAnalysisCache): Promise<void> {
   const key = CACHE_PREFIX + cache.cacheKey;
   cache.updatedAt = Date.now();
-  await chrome.storage.local.set({ [key]: cache });
+  try {
+    await chrome.storage.local.set({ [key]: cache });
+    return;
+  } catch (err) {
+    if (!isQuotaExceededError(err)) throw err;
+  }
+
+  // Fallback 1: evict oldest other AI analysis caches (never touches notes, bookmarks, or settings)
+  const evicted = await evictOldestOtherPaperCaches(key);
+  if (evicted > 0) {
+    try {
+      await chrome.storage.local.set({ [key]: cache });
+      return;
+    } catch (err) {
+      if (!isQuotaExceededError(err)) throw err;
+    }
+  }
+
+  // Fallback 2: strip oversized inline base64 figureDataUrl snapshots so UI save never crashes
+  const compact = stripHeavyImagesFromCache(cache);
+  await chrome.storage.local.set({ [key]: compact });
 }
 
 export async function clearPaperCache(cacheKey: string): Promise<void> {

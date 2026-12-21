@@ -2545,10 +2545,64 @@ async function loadPaperCache(cacheKey) {
   const res = await chrome.storage.local.get(key);
   return res[key] || null;
 }
+var HEAVY_INLINE_IMAGE_THRESHOLD = 2e5;
+function isQuotaExceededError(err) {
+  const msg = String(err?.message || err || "").toLowerCase();
+  return msg.includes("quota") || msg.includes("kquotabytes") || msg.includes("quota_bytes");
+}
+function stripHeavyImagesFromCache(cache) {
+  if (!cache.pptDeck || !Array.isArray(cache.pptDeck.slides)) {
+    return cache;
+  }
+  const slides = cache.pptDeck.slides.map((slide) => {
+    if (typeof slide.figureDataUrl === "string" && slide.figureDataUrl.length > HEAVY_INLINE_IMAGE_THRESHOLD) {
+      const { figureDataUrl: _omitted, ...rest } = slide;
+      return rest;
+    }
+    return slide;
+  });
+  return {
+    ...cache,
+    pptDeck: {
+      ...cache.pptDeck,
+      slides
+    }
+  };
+}
+async function evictOldestOtherPaperCaches(keepKey) {
+  const all = await chrome.storage.local.get(null);
+  const candidates = [];
+  for (const [k, v] of Object.entries(all)) {
+    if (!k.startsWith(CACHE_PREFIX) || k === keepKey) continue;
+    const updatedAt = typeof v?.updatedAt === "number" ? v.updatedAt : 0;
+    candidates.push({ key: k, updatedAt });
+  }
+  if (candidates.length === 0) return 0;
+  candidates.sort((a, b) => a.updatedAt - b.updatedAt);
+  const toRemove = candidates.map((c) => c.key);
+  await chrome.storage.local.remove(toRemove);
+  return toRemove.length;
+}
 async function savePaperCache(cache) {
   const key = CACHE_PREFIX + cache.cacheKey;
   cache.updatedAt = Date.now();
-  await chrome.storage.local.set({ [key]: cache });
+  try {
+    await chrome.storage.local.set({ [key]: cache });
+    return;
+  } catch (err) {
+    if (!isQuotaExceededError(err)) throw err;
+  }
+  const evicted = await evictOldestOtherPaperCaches(key);
+  if (evicted > 0) {
+    try {
+      await chrome.storage.local.set({ [key]: cache });
+      return;
+    } catch (err) {
+      if (!isQuotaExceededError(err)) throw err;
+    }
+  }
+  const compact = stripHeavyImagesFromCache(cache);
+  await chrome.storage.local.set({ [key]: compact });
 }
 async function clearPaperCache(cacheKey) {
   const key = CACHE_PREFIX + cacheKey;
@@ -56473,7 +56527,7 @@ async function extractKeySupplementaryFigures(paper, tabId, signal, maxFigures =
               ctx.fillStyle = "#FFFFFF";
               ctx.fillRect(0, 0, canvas.width, canvas.height);
               await page.render({ canvasContext: ctx, viewport }).promise;
-              dataUrl = canvas.toDataURL("image/png");
+              dataUrl = canvas.toDataURL("image/jpeg", 0.84);
             }
           } catch {
             dataUrl = void 0;

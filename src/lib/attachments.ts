@@ -404,7 +404,7 @@ export async function extractKeySupplementaryFigures(
               ctx.fillStyle = '#FFFFFF';
               ctx.fillRect(0, 0, canvas.width, canvas.height);
               await page.render({ canvasContext: ctx, viewport }).promise;
-              dataUrl = canvas.toDataURL('image/png');
+              dataUrl = canvas.toDataURL('image/jpeg', 0.84);
             }
           } catch {
             dataUrl = undefined;

@@ -1262,5 +1262,89 @@ try {
   fs.rmSync(tmpLlmTestPath, { force: true });
 }
 
+// 4. Storage quota safety & manifest permissions check
+const manifestJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public', 'manifest.json'), 'utf8'));
+if (!Array.isArray(manifestJson.permissions) || !manifestJson.permissions.includes('unlimitedStorage')) {
+  throw new Error('manifest.json missing unlimitedStorage permission');
+}
+if (manifestJson.permissions.includes('microphone')) {
+  throw new Error('manifest.json must NOT contain microphone permission');
+}
+
+const tmpStorageTestPath = path.join(process.cwd(), 'scripts', '.tmp-storage-test.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/storage.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpStorageTestPath,
+    define: { __PM_DEFAULT_PROXY_URL__: JSON.stringify('') },
+  });
+  const { stripHeavyImagesFromCache } = await import(
+    pathToFileURL(tmpStorageTestPath).href + `?t=${Date.now()}`
+  );
+  const bigDataUrl = 'data:image/png;base64,' + 'A'.repeat(210_000);
+  const smallDataUrl = 'data:image/jpeg;base64,' + 'B'.repeat(5_000);
+  const sampleCache = {
+    cacheKey: 'doi:10.1038/quota-test',
+    title: 'Quota Test',
+    doi: '10.1038/quota-test',
+    url: 'https://www.nature.com/articles/quota-test',
+    updatedAt: Date.now(),
+    paragraphs: {},
+    figures: {},
+    chatHistory: [],
+    pptDeck: {
+      theme: 'navy',
+      generatedAt: Date.now(),
+      paperTitle: 'Quota Test',
+      journal: 'Nature',
+      doi: '10.1038/quota-test',
+      slides: [
+        {
+          slideId: 's1',
+          slideIndex: 1,
+          kind: 'supp_figure',
+          sectionTag: '附图 S1',
+          actionTitle: 'Heavy Slide',
+          bullets: ['Point 1'],
+          speakerNotes: 'Notes stay intact',
+          figureImageUrl: 'https://example.com/figS1.png',
+          figureDataUrl: bigDataUrl,
+        },
+        {
+          slideId: 's2',
+          slideIndex: 2,
+          kind: 'supp_figure',
+          sectionTag: '附图 S2',
+          actionTitle: 'Small Slide',
+          bullets: ['Point 2'],
+          speakerNotes: 'Small notes',
+          figureImageUrl: 'https://example.com/figS2.png',
+          figureDataUrl: smallDataUrl,
+        },
+      ],
+    },
+  };
+  const compacted = stripHeavyImagesFromCache(sampleCache);
+  if (compacted.pptDeck.slides[0].figureDataUrl !== undefined) {
+    throw new Error('Expected oversized figureDataUrl (>200k chars) to be stripped');
+  }
+  if (
+    compacted.pptDeck.slides[0].figureImageUrl !== 'https://example.com/figS1.png' ||
+    compacted.pptDeck.slides[0].speakerNotes !== 'Notes stay intact' ||
+    compacted.pptDeck.slides[0].actionTitle !== 'Heavy Slide'
+  ) {
+    throw new Error('stripHeavyImagesFromCache dropped non-image slide metadata');
+  }
+  if (compacted.pptDeck.slides[1].figureDataUrl !== smallDataUrl) {
+    throw new Error('Expected small figureDataUrl to be preserved');
+  }
+  console.log('v0.5 storage quota safety & manifest unlimitedStorage tests passed');
+} finally {
+  fs.rmSync(tmpStorageTestPath, { force: true });
+}
+
 console.log('\nALL v0.5 TESTS PASSED!');
 
