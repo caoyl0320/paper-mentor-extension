@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node scripts/test-parser.mjs",
-    "pack": "node scripts/pack.mjs"
+    "pack": "node scripts/pack.mjs",
+    "pack:beta": "node scripts/pack-beta.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.287",

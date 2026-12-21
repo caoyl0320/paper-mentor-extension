@@ -5,6 +5,7 @@ import {
   CitationGraphNode,
   ExtractedPaper,
   HighlightColor,
+  HostedQuotaInfo,
   JournalMetrics,
   LlmSettings,
   PaperAnalysisCache,
@@ -38,7 +39,8 @@ import {
   upsertBookmarkedPaper,
   upsertPaperAnnotation,
 } from '../lib/storage';
-import { fetchImageAsDataUrl, streamLlmCompletion, testApiConnection } from '../lib/llm';
+import { fetchHostedQuota, fetchImageAsDataUrl, streamLlmCompletion, testApiConnection } from '../lib/llm';
+import { HOSTED_MODEL_OPTIONS, SUBSCRIPTION_PLANS } from '../config/hosted';
 import {
   buildAttachmentAnalysisMessages,
   buildChatQaMessages,
@@ -91,6 +93,8 @@ let currentPaper: ExtractedPaper | null = null;
 let currentCache: PaperAnalysisCache | null = null;
 let currentAnnotations: PaperHighlightNote[] = [];
 let currentSettings: LlmSettings = { ...DEFAULT_SETTINGS };
+let currentHostedQuota: HostedQuotaInfo | null = null;
+let selectedAuthMode: 'hosted_trial' | 'byok' = DEFAULT_SETTINGS.authMode || 'byok';
 let currentMetrics: JournalMetrics | null = null;
 let currentNativePdfUrl: string | null = null;
 let currentPdfViewerMeta: { src: string; paperKey: string; title: string } | null = null;
@@ -252,6 +256,31 @@ function updateTabBadges() {
 
 function updateProviderBadge() {
   const el = $('provider-status-text');
+  if (currentSettings.authMode === 'hosted_trial') {
+    const proxyUrl = (currentSettings.hostedProxyUrl || '').trim();
+    if (!proxyUrl) {
+      el.textContent = '⚠ 免 Key 代理未配置（点击右上角设置填写代理 URL 或自填 Key）';
+      el.className = 'brand-sub warn';
+      return;
+    }
+    if (currentHostedQuota?.licenseValid) {
+      el.textContent = `● 已授权：${currentHostedQuota.licenseLabel || 'VIP 版'} · ${currentSettings.hostedModel || 'deepseek-chat'}`;
+      el.className = 'brand-sub ready';
+    } else if (currentHostedQuota) {
+      if (currentHostedQuota.papersRemaining > 0) {
+        el.textContent = `● 免 Key 体验：剩 ${currentHostedQuota.papersRemaining}/${currentHostedQuota.freeLimit} 篇`;
+        el.className = 'brand-sub ready';
+      } else {
+        el.textContent = `⚠ 免费额度已用完 (${currentHostedQuota.papersUsed}/${currentHostedQuota.freeLimit} 篇) · 点击设置解锁`;
+        el.className = 'brand-sub warn';
+      }
+    } else {
+      el.textContent = `● 免 Key 体验已就绪 · ${currentSettings.hostedModel || 'deepseek-chat'}`;
+      el.className = 'brand-sub ready';
+    }
+    return;
+  }
+
   const preset = PROVIDER_PRESETS[currentSettings.provider];
   if (currentSettings.apiKey.trim()) {
     const visionTag = currentSettings.enableVision ? ' + 视觉看图' : '';
@@ -635,6 +664,7 @@ async function runOverviewAnalysis() {
   try {
     const fullMd = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildOverviewMessages(currentPaper),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -822,6 +852,7 @@ async function analyzeParagraphBatches(targets: PaperParagraph[]) {
 
       const raw = await streamLlmCompletion({
         settings: currentSettings,
+        paperKey: currentPaper?.cacheKey,
         messages: buildParagraphBatchMessages(currentPaper, batch),
         jsonMode: true,
         signal: activeAbortController.signal,
@@ -1026,6 +1057,7 @@ async function analyzeSingleFigure(figureId: string, batchMode = false): Promise
 
     const md = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       useVisionEndpoint: Boolean(imageDataUrl && currentSettings.enableVision),
       messages: buildFigureExplainMessages(currentPaper, fig, imageDataUrl),
       signal: activeAbortController?.signal,
@@ -1351,6 +1383,7 @@ async function handleVoiceQuestionSubmit(rawQuestion: string, viaVoice: boolean)
     const supplementalDigest = buildSupplementalContextDigest(currentPaper, currentCache, question);
     const rawReply = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildVoiceMentorMessages(
         currentPaper,
         question,
@@ -2023,6 +2056,7 @@ async function parseAndAnalyzeAttachment(attId: string, withAi: boolean) {
 
     const md = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildAttachmentAnalysisMessages(currentPaper, att, parsed),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -2406,6 +2440,7 @@ async function runLabMeetingGenerator() {
   try {
     const md = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildLabMeetingMessages(currentPaper, currentCache.overviewMarkdown),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -2468,6 +2503,7 @@ async function handleSendChat() {
     const supplementalDigest = buildSupplementalContextDigest(currentPaper, currentCache, question);
     const reply = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildChatQaMessages(currentPaper, question, prevHistory, supplementalDigest),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -2705,6 +2741,7 @@ async function runMethodsBreakdown() {
     const digest = buildSupplementalContextDigest(currentPaper, currentCache, currentPaper.title);
     const raw = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildMethodsBreakdownMessages(currentPaper, digest),
       temperature: 0.15,
       jsonMode: true,
@@ -3280,7 +3317,93 @@ function renderSelectedCitationNodeDetail(node: CitationGraphNode) {
   });
 }
 
+function refreshAuthModeUi() {
+  const isHosted = selectedAuthMode === 'hosted_trial';
+  $('btn-mode-hosted').classList.toggle('active', isHosted);
+  $('btn-mode-byok').classList.toggle('active', !isHosted);
+  $('auth-hosted-panel').classList.toggle('hidden', !isHosted);
+  $('auth-byok-panel').classList.toggle('hidden', isHosted);
+}
+
+function renderHostedQuotaCard(quota: HostedQuotaInfo | null, errMessage?: string) {
+  const card = $('hosted-quota-card');
+  const badge = $('hosted-quota-badge');
+  const detail = $('hosted-quota-detail');
+  card.classList.remove('exhausted', 'licensed');
+
+  if (errMessage) {
+    badge.textContent = '⚠️ 无法查询云端额度';
+    detail.textContent = errMessage;
+    return;
+  }
+  if (!quota) {
+    badge.textContent = '🎁 免费体验：每人 3 篇额度';
+    detail.textContent = '同一篇论文内反复执行概览 / 精讲 / 图表 / 方法 / PPT 均只计为 1 篇。填写代理地址后可点击「刷新额度」查看。';
+    return;
+  }
+  if (quota.licenseValid) {
+    card.classList.add('licensed');
+    badge.textContent = `👑 已激活：${quota.licenseLabel || '授权版'}`;
+    detail.textContent = `当前不限论文篇数（今日全站已用 ${quota.dailyRequestsUsed}/${quota.dailyMaxRequests} 次请求）。`;
+    return;
+  }
+  if (quota.papersRemaining <= 0) {
+    card.classList.add('exhausted');
+    badge.textContent = `🔒 免费额度已用完（${quota.papersUsed}/${quota.freeLimit} 篇）`;
+    detail.textContent = '请输入内测口令 / 订阅授权码解锁，或点击上方「🔑 自填 API Key」继续免费使用。';
+    return;
+  }
+  badge.textContent = `🎁 免费体验：剩余 ${quota.papersRemaining} / ${quota.freeLimit} 篇`;
+  detail.textContent = quota.licenseLabel
+    ? `提示：${quota.licenseLabel}。当前仍可使用剩余免费额度（同一篇论文多次分析仅计 1 篇）。`
+    : '同一篇论文内反复执行概览 / 精讲 / 图表 / 方法 / PPT 均只计为 1 篇。';
+}
+
+async function refreshHostedQuotaStatus(candidate?: LlmSettings) {
+  const target = candidate || currentSettings;
+  if (!(target.hostedProxyUrl || '').trim()) {
+    currentHostedQuota = null;
+    renderHostedQuotaCard(null);
+    updateProviderBadge();
+    return;
+  }
+  try {
+    const quota = await fetchHostedQuota(target);
+    currentHostedQuota = quota;
+    renderHostedQuotaCard(quota);
+    updateProviderBadge();
+  } catch (err) {
+    currentHostedQuota = null;
+    renderHostedQuotaCard(null, (err as Error).message || String(err));
+    updateProviderBadge();
+  }
+}
+
 function populateSettingsForm() {
+  selectedAuthMode = currentSettings.authMode || (currentSettings.hostedProxyUrl ? 'hosted_trial' : 'byok');
+
+  // Hosted mode fields
+  ($('cfg-hosted-url') as HTMLInputElement).value = currentSettings.hostedProxyUrl || '';
+  ($('cfg-license-code') as HTMLInputElement).value = currentSettings.licenseCode || '';
+
+  const hostedModelSel = $('cfg-hosted-model') as HTMLSelectElement;
+  hostedModelSel.innerHTML = HOSTED_MODEL_OPTIONS.map(
+    (m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`
+  ).join('');
+  hostedModelSel.value = currentSettings.hostedModel || 'deepseek-chat';
+
+  const pricingGrid = $('hosted-pricing-grid');
+  pricingGrid.innerHTML = SUBSCRIPTION_PLANS.map(
+    (p) => `
+      <div class="hosted-plan-card ${p.highlight ? 'highlight' : ''}">
+        <div class="hosted-plan-name">${escapeHtml(p.name)}</div>
+        <div class="hosted-plan-price">${escapeHtml(p.price)}</div>
+        <div class="hosted-plan-desc">${escapeHtml(p.desc)}</div>
+      </div>`
+  ).join('');
+
+  renderHostedQuotaCard(currentHostedQuota);
+
   const providerSel = $('cfg-provider') as HTMLSelectElement;
   providerSel.innerHTML = (Object.keys(PROVIDER_PRESETS) as ProviderId[])
     .map((id) => `<option value="${id}">${PROVIDER_PRESETS[id].label}</option>`)
@@ -3315,6 +3438,7 @@ function populateSettingsForm() {
   trSel.value = currentSettings.translateTargetLang || 'zh-CN';
   ($('cfg-easyscholar-key') as HTMLInputElement).value = currentSettings.easyScholarKey || '';
 
+  refreshAuthModeUi();
   refreshProviderPresetUi(false);
   refreshVisionFieldsUi();
   $('cfg-test-result').classList.add('hidden');
@@ -3364,12 +3488,20 @@ function collectFormSettings(): LlmSettings {
     translateTargetLang: ($('cfg-trans-lang') as HTMLSelectElement).value || 'zh-CN',
     translateMode: currentSettings.translateMode || 'bilingual',
     easyScholarKey: ($('cfg-easyscholar-key') as HTMLInputElement).value.trim(),
+    authMode: selectedAuthMode,
+    hostedProxyUrl: ($('cfg-hosted-url') as HTMLInputElement).value.trim().replace(/\/+$/, ''),
+    licenseCode: ($('cfg-license-code') as HTMLInputElement).value.trim(),
+    hostedModel: ($('cfg-hosted-model') as HTMLSelectElement).value || 'deepseek-chat',
+    clientInstallId: currentSettings.clientInstallId,
   };
 }
 
 function openSettingsModal() {
   populateSettingsForm();
   $('settings-modal').classList.remove('hidden');
+  if (selectedAuthMode === 'hosted_trial' && (currentSettings.hostedProxyUrl || '').trim()) {
+    refreshHostedQuotaStatus(currentSettings);
+  }
 }
 
 function closeSettingsModal() {
@@ -3379,8 +3511,12 @@ function closeSettingsModal() {
 /* ==================== BOOTSTRAP ==================== */
 async function init() {
   currentSettings = await loadSettings();
+  selectedAuthMode = currentSettings.authMode || 'byok';
   bookmarkStore = await loadBookmarkStore();
   updateProviderBadge();
+  if (currentSettings.authMode === 'hosted_trial' && (currentSettings.hostedProxyUrl || '').trim()) {
+    refreshHostedQuotaStatus(currentSettings);
+  }
 
   // Populate quick-bar 42-language selector & mode
   const quickLangSel = $('sel-page-trans-lang') as HTMLSelectElement;
@@ -3775,6 +3911,19 @@ async function init() {
   });
 
   // Settings events
+  $('btn-mode-hosted').addEventListener('click', () => {
+    selectedAuthMode = 'hosted_trial';
+    refreshAuthModeUi();
+    refreshHostedQuotaStatus(collectFormSettings());
+  });
+  $('btn-mode-byok').addEventListener('click', () => {
+    selectedAuthMode = 'byok';
+    refreshAuthModeUi();
+  });
+  $('btn-refresh-quota').addEventListener('click', async () => {
+    const candidate = collectFormSettings();
+    await refreshHostedQuotaStatus(candidate);
+  });
   $('cfg-provider').addEventListener('change', () => refreshProviderPresetUi(true));
   $('cfg-enable-vision').addEventListener('change', refreshVisionFieldsUi);
   $('cfg-vision-provider').addEventListener('change', refreshVisionFieldsUi);
@@ -3800,8 +3949,11 @@ async function init() {
     await saveSettings(currentSettings);
     quickLangSel.value = currentSettings.translateTargetLang || 'zh-CN';
     updateProviderBadge();
+    if (currentSettings.authMode === 'hosted_trial' && (currentSettings.hostedProxyUrl || '').trim()) {
+      await refreshHostedQuotaStatus(currentSettings);
+    }
     closeSettingsModal();
-    showBanner('✅ 设置已保存！Sci-Hub 镜像、默认翻译语种与 API 配置均已生效。');
+    showBanner('✅ 设置已保存！Sci-Hub 镜像、默认翻译语种与模型配置均已生效。');
   });
 
   // Live sync highlights & bookmarks when updated from webpage or built-in PDF viewer

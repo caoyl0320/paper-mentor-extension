@@ -474,47 +474,78 @@
           <button type="button" id="btn-close-settings" class="icon-btn">✕</button>
         </div>
         <div class="modal-body">
-          <label class="field-label">选择模型服务商预设</label>
-          <select id="cfg-provider" class="field-input"></select>
-          <p id="cfg-provider-help" class="field-help"></p>
-
-          <label class="field-label">API Key <span class="req">*</span>（仅加密保存在你本机浏览器，绝不上传第三方）</label>
-          <input type="password" id="cfg-apikey" class="field-input" placeholder="sk-..." autocomplete="off" />
-
-          <label class="field-label">API Base URL</label>
-          <input type="text" id="cfg-baseurl" class="field-input" placeholder="https://api.deepseek.com" />
-
-          <label class="field-label">模型名称 (Model)</label>
-          <div class="model-combo">
-            <input type="text" id="cfg-model" class="field-input" placeholder="deepseek-chat" />
-            <div id="cfg-model-chips" class="chip-row mt-6"></div>
+          <div class="auth-mode-switch" role="tablist" aria-label="接入方式">
+            <button type="button" id="btn-mode-hosted" class="auth-mode-btn" data-auth-mode="hosted_trial">☁️ 免 Key 体验 / 授权</button>
+            <button type="button" id="btn-mode-byok" class="auth-mode-btn active" data-auth-mode="byok">🔑 自填 API Key</button>
           </div>
 
-          <hr class="divider" />
+          <div id="auth-hosted-panel" class="hosted-panel hidden">
+            <div id="hosted-quota-card" class="hosted-quota-card">
+              <div class="hosted-quota-head">
+                <span id="hosted-quota-badge" class="hosted-quota-badge">🎁 免费体验：3 篇额度</span>
+                <button type="button" id="btn-refresh-quota" class="ghost-btn btn-xs">🔄 刷新额度</button>
+              </div>
+              <div id="hosted-quota-detail" class="hosted-quota-detail">同一篇论文内反复执行概览 / 精讲 / 图表 / 方法 / PPT 均只计为 1 篇。</div>
+            </div>
 
-          <label class="inline-toggle">
-            <input type="checkbox" id="cfg-enable-vision" />
-            <span><strong>可选进阶：启用多模态视觉模型直接看图</strong>（不勾选时默认采用“高清图展示 + 完整图注与正文实验段深度联读”，单用 DeepSeek 即可完美运行）</span>
-          </label>
+            <label class="field-label mt-6">免 Key 代理地址（Cloudflare Worker URL）</label>
+            <input type="text" id="cfg-hosted-url" class="field-input" placeholder="https://papermentor-proxy.yourname.workers.dev" autocomplete="off" />
 
-          <div id="vision-extra-fields" class="vision-box hidden">
-            <label class="field-label">视觉接口来源</label>
-            <select id="cfg-vision-provider" class="field-input">
-              <option value="same">直接复用上方主模型（适合主模型已是 Qwen-VL / Gemini / GPT-4o）</option>
-              <option value="qwen_vl">阿里云百炼 Qwen-VL (OpenAI 兼容)</option>
-              <option value="gemini">Google Gemini 原生多模态</option>
-              <option value="openai_compat">其他 OpenAI 兼容视觉接口</option>
-            </select>
+            <label class="field-label mt-6">内测口令 / 订阅授权码（前 3 篇免填，超额后输入解锁）</label>
+            <input type="text" id="cfg-license-code" class="field-input" placeholder="例如：PM2026 或 VIP-XXXX" autocomplete="off" />
 
-            <div id="vision-custom-inputs">
-              <label class="field-label">视觉模型 API Key（留空则复用上方主 Key）</label>
-              <input type="password" id="cfg-vision-apikey" class="field-input" placeholder="sk-... 或 AIza..." />
+            <label class="field-label mt-6">云端分析模型（默认 DeepSeek，代理配置后可切多模态）</label>
+            <select id="cfg-hosted-model" class="field-input"></select>
 
-              <label class="field-label">视觉模型 Base URL</label>
-              <input type="text" id="cfg-vision-baseurl" class="field-input" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+            <details class="hosted-pricing-drawer mt-8">
+              <summary>👑 查看订阅方案参考（季付 / 半年 / 年付 / 终身买断）</summary>
+              <div id="hosted-pricing-grid" class="hosted-pricing-grid"></div>
+            </details>
+          </div>
 
-              <label class="field-label">视觉模型名称</label>
-              <input type="text" id="cfg-vision-model" class="field-input" placeholder="qwen-vl-max" />
+          <div id="auth-byok-panel">
+            <label class="field-label">选择模型服务商预设</label>
+            <select id="cfg-provider" class="field-input"></select>
+            <p id="cfg-provider-help" class="field-help"></p>
+
+            <label class="field-label">API Key <span class="req">*</span>（仅加密保存在你本机浏览器，绝不上传第三方）</label>
+            <input type="password" id="cfg-apikey" class="field-input" placeholder="sk-..." autocomplete="off" />
+
+            <label class="field-label">API Base URL</label>
+            <input type="text" id="cfg-baseurl" class="field-input" placeholder="https://api.deepseek.com" />
+
+            <label class="field-label">模型名称 (Model)</label>
+            <div class="model-combo">
+              <input type="text" id="cfg-model" class="field-input" placeholder="deepseek-chat" />
+              <div id="cfg-model-chips" class="chip-row mt-6"></div>
+            </div>
+
+            <hr class="divider" />
+
+            <label class="inline-toggle">
+              <input type="checkbox" id="cfg-enable-vision" />
+              <span><strong>可选进阶：启用多模态视觉模型直接看图</strong>（不勾选时默认采用“高清图展示 + 完整图注与正文实验段深度联读”，单用 DeepSeek 即可完美运行）</span>
+            </label>
+
+            <div id="vision-extra-fields" class="vision-box hidden">
+              <label class="field-label">视觉接口来源</label>
+              <select id="cfg-vision-provider" class="field-input">
+                <option value="same">直接复用上方主模型（适合主模型已是 Qwen-VL / Gemini / GPT-4o）</option>
+                <option value="qwen_vl">阿里云百炼 Qwen-VL (OpenAI 兼容)</option>
+                <option value="gemini">Google Gemini 原生多模态</option>
+                <option value="openai_compat">其他 OpenAI 兼容视觉接口</option>
+              </select>
+
+              <div id="vision-custom-inputs">
+                <label class="field-label">视觉模型 API Key（留空则复用上方主 Key）</label>
+                <input type="password" id="cfg-vision-apikey" class="field-input" placeholder="sk-... 或 AIza..." />
+
+                <label class="field-label">视觉模型 Base URL</label>
+                <input type="text" id="cfg-vision-baseurl" class="field-input" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+
+                <label class="field-label">视觉模型名称</label>
+                <input type="text" id="cfg-vision-model" class="field-input" placeholder="qwen-vl-max" />
+              </div>
             </div>
           </div>
 

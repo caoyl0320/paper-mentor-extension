@@ -115,6 +115,11 @@ function generateIconPng(size) {
 }
 
 async function build() {
+  const defaultProxyUrl = (process.env.PM_PROXY_URL || '').trim().replace(/\/+$/, '');
+  const esbuildDefine = {
+    __PM_DEFAULT_PROXY_URL__: JSON.stringify(defaultProxyUrl),
+  };
+
   fs.rmSync(distDir, { recursive: true, force: true });
   fs.mkdirSync(distDir, { recursive: true });
 
@@ -140,6 +145,7 @@ async function build() {
     sourcemap: false,
     minify: false,
     charset: 'utf8',
+    define: esbuildDefine,
   });
 
   // Build B: ESM bundle for Side Panel & Built-in PDF Viewer (supports pdfjs-dist@4 + xlsx + pptxgenjs)
@@ -156,6 +162,7 @@ async function build() {
     sourcemap: false,
     minify: false,
     charset: 'utf8',
+    define: esbuildDefine,
   });
 
   // Copy PDF.js worker for offline/MV3 CSP-safe PDF parsing
@@ -164,7 +171,11 @@ async function build() {
     fs.copyFileSync(pdfWorkerSrc, path.join(distDir, 'pdf.worker.mjs'));
   }
 
-  console.log('Build succeeded -> dist/');
+  if (defaultProxyUrl) {
+    console.log(`Build succeeded -> dist/ (hosted proxy baked in: ${defaultProxyUrl}, zero API keys)`);
+  } else {
+    console.log('Build succeeded -> dist/ (default BYOK mode; set PM_PROXY_URL to pre-configure hosted trial)');
+  }
 }
 
 build().catch((err) => {

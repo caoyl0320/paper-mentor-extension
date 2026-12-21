@@ -25297,6 +25297,9 @@ function locateHighlightInDom(doc, query) {
   return { element: null, method: "none" };
 }
 
+// src/config/hosted.ts
+var DEFAULT_HOSTED_PROXY_URL = true ? "".trim().replace(/\/+$/, "") : "";
+
 // src/lib/storage.ts
 var DEFAULT_SETTINGS = {
   provider: "deepseek",
@@ -25311,15 +25314,53 @@ var DEFAULT_SETTINGS = {
   translateTargetLang: "zh-CN",
   translateMode: "bilingual",
   sciHubMirror: "https://sci-hub.se",
-  easyScholarKey: ""
+  easyScholarKey: "",
+  authMode: DEFAULT_HOSTED_PROXY_URL ? "hosted_trial" : "byok",
+  hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
+  licenseCode: "",
+  hostedModel: "deepseek-chat"
 };
 var SETTINGS_KEY = "paper_mentor_llm_settings_v1";
 var ANNOTATIONS_PREFIX = "paper_mentor_notes_v1:";
 var METRICS_TTL_MS = 7 * 24 * 3600 * 1e3;
 var CGRAPH_TTL_MS = 3 * 24 * 3600 * 1e3;
+function generateInstallId() {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `pm-${crypto.randomUUID()}`;
+    }
+  } catch {
+  }
+  return `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 async function loadSettings() {
   const res = await chrome.storage.local.get(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...res[SETTINGS_KEY] || {} };
+  const stored = res[SETTINGS_KEY] || {};
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  let shouldPersist = false;
+  if (!merged.clientInstallId) {
+    merged.clientInstallId = generateInstallId();
+    shouldPersist = true;
+  }
+  if (!merged.hostedProxyUrl && DEFAULT_HOSTED_PROXY_URL) {
+    merged.hostedProxyUrl = DEFAULT_HOSTED_PROXY_URL;
+    shouldPersist = true;
+  }
+  if (!stored.authMode) {
+    if (DEFAULT_HOSTED_PROXY_URL && !(stored.apiKey || "").trim()) {
+      merged.authMode = "hosted_trial";
+    } else if ((stored.apiKey || "").trim()) {
+      merged.authMode = "byok";
+    }
+    shouldPersist = true;
+  }
+  if (!merged.hostedModel) {
+    merged.hostedModel = "deepseek-chat";
+  }
+  if (shouldPersist) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
+  }
+  return merged;
 }
 async function saveSettings(settings) {
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });

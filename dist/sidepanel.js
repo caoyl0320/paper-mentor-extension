@@ -2410,6 +2410,20 @@ var require_node_https = __commonJS({
   }
 });
 
+// src/config/hosted.ts
+var DEFAULT_HOSTED_PROXY_URL = true ? "".trim().replace(/\/+$/, "") : "";
+var HOSTED_MODEL_OPTIONS = [
+  { id: "deepseek-chat", label: "DeepSeek Chat（默认 · 极速高性价比）", badge: "默认" },
+  { id: "deepseek-reasoner", label: "DeepSeek Reasoner（深度逻辑推理）", badge: "推理" },
+  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash（多模态看图 · 需代理已配置）", badge: "视觉" }
+];
+var SUBSCRIPTION_PLANS = [
+  { id: "quarter", name: "季付版", price: "¥49", desc: "3 个月无限论文精读 + PPT 导出" },
+  { id: "half_year", name: "半年版", price: "¥88", desc: "约 ¥14.6/月 · 课题攻坚推荐" },
+  { id: "year", name: "年付版", price: "¥148", desc: "约 ¥12.3/月 · 含视觉看图优先", highlight: true },
+  { id: "lifetime", name: "终身买断", price: "¥298", desc: "早鸟限量 · 永久解锁全版本更新" }
+];
+
 // src/lib/storage.ts
 var PROVIDER_PRESETS = {
   deepseek: {
@@ -2471,7 +2485,11 @@ var DEFAULT_SETTINGS = {
   translateTargetLang: "zh-CN",
   translateMode: "bilingual",
   sciHubMirror: "https://sci-hub.se",
-  easyScholarKey: ""
+  easyScholarKey: "",
+  authMode: DEFAULT_HOSTED_PROXY_URL ? "hosted_trial" : "byok",
+  hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
+  licenseCode: "",
+  hostedModel: "deepseek-chat"
 };
 var SETTINGS_KEY = "paper_mentor_llm_settings_v1";
 var CACHE_PREFIX = "paper_mentor_cache_v1:";
@@ -2481,9 +2499,43 @@ var METRICS_PREFIX = "paper_mentor_metrics_v1:";
 var CGRAPH_PREFIX = "paper_mentor_cgraph_v1:";
 var METRICS_TTL_MS = 7 * 24 * 3600 * 1e3;
 var CGRAPH_TTL_MS = 3 * 24 * 3600 * 1e3;
+function generateInstallId() {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `pm-${crypto.randomUUID()}`;
+    }
+  } catch {
+  }
+  return `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 async function loadSettings() {
   const res = await chrome.storage.local.get(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...res[SETTINGS_KEY] || {} };
+  const stored = res[SETTINGS_KEY] || {};
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  let shouldPersist = false;
+  if (!merged.clientInstallId) {
+    merged.clientInstallId = generateInstallId();
+    shouldPersist = true;
+  }
+  if (!merged.hostedProxyUrl && DEFAULT_HOSTED_PROXY_URL) {
+    merged.hostedProxyUrl = DEFAULT_HOSTED_PROXY_URL;
+    shouldPersist = true;
+  }
+  if (!stored.authMode) {
+    if (DEFAULT_HOSTED_PROXY_URL && !(stored.apiKey || "").trim()) {
+      merged.authMode = "hosted_trial";
+    } else if ((stored.apiKey || "").trim()) {
+      merged.authMode = "byok";
+    }
+    shouldPersist = true;
+  }
+  if (!merged.hostedModel) {
+    merged.hostedModel = "deepseek-chat";
+  }
+  if (shouldPersist) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
+  }
+  return merged;
 }
 async function saveSettings(settings) {
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
@@ -2648,10 +2700,83 @@ async function saveCachedCitationGraph(key, graph) {
 }
 
 // src/lib/llm.ts
+function buildHostedHeaders(settings, paperKey, taskType) {
+  const headers = {};
+  if (settings.clientInstallId?.trim()) {
+    headers["X-PM-Client-Id"] = settings.clientInstallId.trim();
+  }
+  if (paperKey?.trim()) {
+    headers["X-PM-Paper-Key"] = paperKey.trim().slice(0, 240);
+  }
+  if (settings.licenseCode?.trim()) {
+    headers["X-PM-License-Code"] = settings.licenseCode.trim();
+  }
+  if (taskType?.trim()) {
+    headers["X-PM-Task"] = taskType.trim();
+  }
+  return headers;
+}
+function parseProxyErrorMessage(status, errText) {
+  let code = "";
+  let serverMessage = "";
+  try {
+    const parsed = JSON.parse(errText);
+    code = String(parsed?.error?.code || "");
+    serverMessage = String(parsed?.error?.message || "");
+  } catch {
+  }
+  if (status === 402 || code === "TRIAL_EXHAUSTED") {
+    return serverMessage || "免费体验额度已用完（最多 3 篇论文）。请点击右上角「⚙️ 设置」输入内测/订阅授权码解锁，或切换为「自填 API Key」模式继续使用。";
+  }
+  if (status === 429 && code === "DAILY_CAP_REACHED") {
+    return serverMessage || "今日全站免费体验通道已达上限，请明日再试，或切换为「自填 API Key」模式继续使用。";
+  }
+  if (status === 401 || status === 403) {
+    return serverMessage ? `授权验证失败 (${status})：${serverMessage}` : `API Key 或授权码无效 (${status})，请检查右上角「⚙️ 设置」。`;
+  }
+  return `API 请求失败 (${status}): ${serverMessage || errText.slice(0, 300) || "请稍后重试"}`;
+}
+async function fetchHostedQuota(settings) {
+  const baseUrl = (settings.hostedProxyUrl || "").trim().replace(/\/+$/, "");
+  if (!baseUrl) {
+    throw new Error("请先填写免 Key 代理地址（Cloudflare Worker URL）。");
+  }
+  const resp = await fetch(`${baseUrl}/v1/quota`, {
+    method: "GET",
+    headers: buildHostedHeaders(settings)
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    throw new Error(parseProxyErrorMessage(resp.status, errText));
+  }
+  const data = await resp.json();
+  return {
+    ok: Boolean(data?.ok),
+    tier: data?.tier === "licensed" ? "licensed" : "trial",
+    freeLimit: Number(data?.freeLimit ?? 3),
+    papersUsed: Number(data?.papersUsed ?? 0),
+    papersRemaining: Number(data?.papersRemaining ?? 0),
+    licenseValid: Boolean(data?.licenseValid),
+    licenseLabel: String(data?.licenseLabel || ""),
+    dailyRequestsUsed: Number(data?.dailyRequestsUsed ?? 0),
+    dailyMaxRequests: Number(data?.dailyMaxRequests ?? 500)
+  };
+}
 function resolveEndpointConfig(settings, useVision = false) {
+  const hostedUrl = (settings.hostedProxyUrl || "").trim().replace(/\/+$/, "");
+  if (settings.authMode === "hosted_trial" && hostedUrl) {
+    return {
+      isHosted: true,
+      isGeminiNative: false,
+      apiKey: "hosted-proxy",
+      baseUrl: hostedUrl,
+      model: (settings.hostedModel || "deepseek-chat").trim()
+    };
+  }
   if (useVision && settings.enableVision) {
     if (settings.visionProvider === "same") {
       return {
+        isHosted: false,
         isGeminiNative: settings.provider === "gemini",
         apiKey: settings.apiKey.trim(),
         baseUrl: settings.baseUrl.trim().replace(/\/+$/, ""),
@@ -2659,6 +2784,7 @@ function resolveEndpointConfig(settings, useVision = false) {
       };
     }
     return {
+      isHosted: false,
       isGeminiNative: settings.visionProvider === "gemini",
       apiKey: (settings.visionApiKey || settings.apiKey).trim(),
       baseUrl: settings.visionBaseUrl.trim().replace(/\/+$/, ""),
@@ -2666,6 +2792,7 @@ function resolveEndpointConfig(settings, useVision = false) {
     };
   }
   return {
+    isHosted: false,
     isGeminiNative: settings.provider === "gemini",
     apiKey: settings.apiKey.trim(),
     baseUrl: settings.baseUrl.trim().replace(/\/+$/, ""),
@@ -2690,8 +2817,11 @@ async function fetchImageAsDataUrl(imageUrl) {
 }
 async function streamLlmCompletion(opts) {
   const cfg = resolveEndpointConfig(opts.settings, opts.useVisionEndpoint);
-  if (!cfg.apiKey) {
-    throw new Error("请先点击右上角「⚙️ API 设置」填写你的 API Key（如 DeepSeek API Key）。");
+  if (opts.settings.authMode === "hosted_trial" && !cfg.isHosted) {
+    throw new Error("请先点击右上角「⚙️ 设置」填写免 Key 代理地址，或切换为「自填 API Key」。");
+  }
+  if (!cfg.isHosted && !cfg.apiKey) {
+    throw new Error("请先点击右上角「⚙️ 设置」填写你的 API Key，或切换至「☁️ 免 Key 体验 / 授权」。");
   }
   if (cfg.isGeminiNative) {
     return streamGeminiNative(cfg, opts);
@@ -2730,18 +2860,22 @@ async function streamOpenAiCompatible(cfg, opts) {
   if (opts.jsonMode && !cfg.model.includes("reasoner")) {
     body.response_format = { type: "json_object" };
   }
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${cfg.apiKey}`,
+    ...cfg.isHosted ? buildHostedHeaders(opts.settings, opts.paperKey, opts.taskType) : {}
+  };
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.apiKey}`
-    },
+    headers,
     body: JSON.stringify(body),
     signal: opts.signal
   });
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
-    throw new Error(`API 请求失败 (${response.status}): ${errText.slice(0, 300) || response.statusText}`);
+    throw new Error(
+      cfg.isHosted ? parseProxyErrorMessage(response.status, errText) : `API 请求失败 (${response.status}): ${errText.slice(0, 300) || response.statusText}`
+    );
   }
   if (!response.body) {
     const data = await response.json();
@@ -2856,6 +2990,7 @@ async function testApiConnection(settings) {
   const reply = await streamLlmCompletion({
     settings,
     temperature: 0.1,
+    taskType: "ping",
     messages: [
       { role: "system", content: "You are a helpful academic research assistant." },
       { role: "user", content: "请只回复“连接成功”四个字。" }
@@ -63147,6 +63282,7 @@ async function generateAcademicPptDeck(opts) {
     const rawS1 = await streamLlmCompletion({
       settings,
       signal,
+      paperKey: paper.cacheKey,
       temperature: 0.25,
       jsonMode: true,
       messages: [
@@ -63259,6 +63395,7 @@ h-index: ${authorProfile.hIndex ?? "未知"} | 被引: ${authorProfile.citedByCo
       const rawChunk = await streamLlmCompletion({
         settings,
         signal,
+        paperKey: paper.cacheKey,
         temperature: 0.2,
         jsonMode: true,
         messages: [
@@ -65123,6 +65260,8 @@ var currentPaper = null;
 var currentCache = null;
 var currentAnnotations = [];
 var currentSettings = { ...DEFAULT_SETTINGS };
+var currentHostedQuota = null;
+var selectedAuthMode = DEFAULT_SETTINGS.authMode || "byok";
 var currentMetrics = null;
 var currentNativePdfUrl = null;
 var currentPdfViewerMeta = null;
@@ -65251,6 +65390,30 @@ function updateTabBadges() {
 }
 function updateProviderBadge() {
   const el = $2("provider-status-text");
+  if (currentSettings.authMode === "hosted_trial") {
+    const proxyUrl = (currentSettings.hostedProxyUrl || "").trim();
+    if (!proxyUrl) {
+      el.textContent = "⚠ 免 Key 代理未配置（点击右上角设置填写代理 URL 或自填 Key）";
+      el.className = "brand-sub warn";
+      return;
+    }
+    if (currentHostedQuota?.licenseValid) {
+      el.textContent = `● 已授权：${currentHostedQuota.licenseLabel || "VIP 版"} · ${currentSettings.hostedModel || "deepseek-chat"}`;
+      el.className = "brand-sub ready";
+    } else if (currentHostedQuota) {
+      if (currentHostedQuota.papersRemaining > 0) {
+        el.textContent = `● 免 Key 体验：剩 ${currentHostedQuota.papersRemaining}/${currentHostedQuota.freeLimit} 篇`;
+        el.className = "brand-sub ready";
+      } else {
+        el.textContent = `⚠ 免费额度已用完 (${currentHostedQuota.papersUsed}/${currentHostedQuota.freeLimit} 篇) · 点击设置解锁`;
+        el.className = "brand-sub warn";
+      }
+    } else {
+      el.textContent = `● 免 Key 体验已就绪 · ${currentSettings.hostedModel || "deepseek-chat"}`;
+      el.className = "brand-sub ready";
+    }
+    return;
+  }
   const preset = PROVIDER_PRESETS[currentSettings.provider];
   if (currentSettings.apiKey.trim()) {
     const visionTag = currentSettings.enableVision ? " + 视觉看图" : "";
@@ -65555,6 +65718,7 @@ async function runOverviewAnalysis() {
   try {
     const fullMd = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildOverviewMessages(currentPaper),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -65699,6 +65863,7 @@ async function analyzeParagraphBatches(targets) {
       );
       const raw = await streamLlmCompletion({
         settings: currentSettings,
+        paperKey: currentPaper?.cacheKey,
         messages: buildParagraphBatchMessages(currentPaper, batch),
         jsonMode: true,
         signal: activeAbortController.signal
@@ -65867,6 +66032,7 @@ async function analyzeSingleFigure(figureId, batchMode = false) {
     }
     const md = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       useVisionEndpoint: Boolean(imageDataUrl && currentSettings.enableVision),
       messages: buildFigureExplainMessages(currentPaper, fig, imageDataUrl),
       signal: activeAbortController?.signal,
@@ -66128,6 +66294,7 @@ async function handleVoiceQuestionSubmit(rawQuestion, viaVoice) {
     const supplementalDigest = buildSupplementalContextDigest(currentPaper, currentCache, question);
     const rawReply = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildVoiceMentorMessages(
         currentPaper,
         question,
@@ -66653,6 +66820,7 @@ async function parseAndAnalyzeAttachment(attId, withAi) {
     showBanner(`正在由 AI 导师精讲「${att.title}」...`, { streaming: true });
     const md = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildAttachmentAnalysisMessages(currentPaper, att, parsed),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -66951,6 +67119,7 @@ async function runLabMeetingGenerator() {
   try {
     const md = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildLabMeetingMessages(currentPaper, currentCache.overviewMarkdown),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -67001,6 +67170,7 @@ async function handleSendChat() {
     const supplementalDigest = buildSupplementalContextDigest(currentPaper, currentCache, question);
     const reply = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildChatQaMessages(currentPaper, question, prevHistory, supplementalDigest),
       signal: activeAbortController.signal,
       onToken: (_delta, acc) => {
@@ -67172,6 +67342,7 @@ async function runMethodsBreakdown() {
     const digest = buildSupplementalContextDigest(currentPaper, currentCache, currentPaper.title);
     const raw = await streamLlmCompletion({
       settings: currentSettings,
+      paperKey: currentPaper?.cacheKey,
       messages: buildMethodsBreakdownMessages(currentPaper, digest),
       temperature: 0.15,
       jsonMode: true,
@@ -67656,7 +67827,81 @@ function renderSelectedCitationNodeDetail(node) {
     loadCitationGraphForTarget({ centerNode: node, forceRefresh: false });
   });
 }
+function refreshAuthModeUi() {
+  const isHosted = selectedAuthMode === "hosted_trial";
+  $2("btn-mode-hosted").classList.toggle("active", isHosted);
+  $2("btn-mode-byok").classList.toggle("active", !isHosted);
+  $2("auth-hosted-panel").classList.toggle("hidden", !isHosted);
+  $2("auth-byok-panel").classList.toggle("hidden", isHosted);
+}
+function renderHostedQuotaCard(quota, errMessage) {
+  const card = $2("hosted-quota-card");
+  const badge = $2("hosted-quota-badge");
+  const detail = $2("hosted-quota-detail");
+  card.classList.remove("exhausted", "licensed");
+  if (errMessage) {
+    badge.textContent = "⚠️ 无法查询云端额度";
+    detail.textContent = errMessage;
+    return;
+  }
+  if (!quota) {
+    badge.textContent = "🎁 免费体验：每人 3 篇额度";
+    detail.textContent = "同一篇论文内反复执行概览 / 精讲 / 图表 / 方法 / PPT 均只计为 1 篇。填写代理地址后可点击「刷新额度」查看。";
+    return;
+  }
+  if (quota.licenseValid) {
+    card.classList.add("licensed");
+    badge.textContent = `👑 已激活：${quota.licenseLabel || "授权版"}`;
+    detail.textContent = `当前不限论文篇数（今日全站已用 ${quota.dailyRequestsUsed}/${quota.dailyMaxRequests} 次请求）。`;
+    return;
+  }
+  if (quota.papersRemaining <= 0) {
+    card.classList.add("exhausted");
+    badge.textContent = `🔒 免费额度已用完（${quota.papersUsed}/${quota.freeLimit} 篇）`;
+    detail.textContent = "请输入内测口令 / 订阅授权码解锁，或点击上方「🔑 自填 API Key」继续免费使用。";
+    return;
+  }
+  badge.textContent = `🎁 免费体验：剩余 ${quota.papersRemaining} / ${quota.freeLimit} 篇`;
+  detail.textContent = quota.licenseLabel ? `提示：${quota.licenseLabel}。当前仍可使用剩余免费额度（同一篇论文多次分析仅计 1 篇）。` : "同一篇论文内反复执行概览 / 精讲 / 图表 / 方法 / PPT 均只计为 1 篇。";
+}
+async function refreshHostedQuotaStatus(candidate) {
+  const target = candidate || currentSettings;
+  if (!(target.hostedProxyUrl || "").trim()) {
+    currentHostedQuota = null;
+    renderHostedQuotaCard(null);
+    updateProviderBadge();
+    return;
+  }
+  try {
+    const quota = await fetchHostedQuota(target);
+    currentHostedQuota = quota;
+    renderHostedQuotaCard(quota);
+    updateProviderBadge();
+  } catch (err) {
+    currentHostedQuota = null;
+    renderHostedQuotaCard(null, err.message || String(err));
+    updateProviderBadge();
+  }
+}
 function populateSettingsForm() {
+  selectedAuthMode = currentSettings.authMode || (currentSettings.hostedProxyUrl ? "hosted_trial" : "byok");
+  $2("cfg-hosted-url").value = currentSettings.hostedProxyUrl || "";
+  $2("cfg-license-code").value = currentSettings.licenseCode || "";
+  const hostedModelSel = $2("cfg-hosted-model");
+  hostedModelSel.innerHTML = HOSTED_MODEL_OPTIONS.map(
+    (m) => `<option value="${escapeHtml2(m.id)}">${escapeHtml2(m.label)}</option>`
+  ).join("");
+  hostedModelSel.value = currentSettings.hostedModel || "deepseek-chat";
+  const pricingGrid = $2("hosted-pricing-grid");
+  pricingGrid.innerHTML = SUBSCRIPTION_PLANS.map(
+    (p) => `
+      <div class="hosted-plan-card ${p.highlight ? "highlight" : ""}">
+        <div class="hosted-plan-name">${escapeHtml2(p.name)}</div>
+        <div class="hosted-plan-price">${escapeHtml2(p.price)}</div>
+        <div class="hosted-plan-desc">${escapeHtml2(p.desc)}</div>
+      </div>`
+  ).join("");
+  renderHostedQuotaCard(currentHostedQuota);
   const providerSel = $2("cfg-provider");
   providerSel.innerHTML = Object.keys(PROVIDER_PRESETS).map((id) => `<option value="${id}">${PROVIDER_PRESETS[id].label}</option>`).join("");
   providerSel.value = currentSettings.provider;
@@ -67684,6 +67929,7 @@ function populateSettingsForm() {
   ).join("");
   trSel.value = currentSettings.translateTargetLang || "zh-CN";
   $2("cfg-easyscholar-key").value = currentSettings.easyScholarKey || "";
+  refreshAuthModeUi();
   refreshProviderPresetUi(false);
   refreshVisionFieldsUi();
   $2("cfg-test-result").classList.add("hidden");
@@ -67725,20 +67971,32 @@ function collectFormSettings() {
     sciHubMirror: $2("cfg-scihub-mirror").value.trim() || "https://sci-hub.se",
     translateTargetLang: $2("cfg-trans-lang").value || "zh-CN",
     translateMode: currentSettings.translateMode || "bilingual",
-    easyScholarKey: $2("cfg-easyscholar-key").value.trim()
+    easyScholarKey: $2("cfg-easyscholar-key").value.trim(),
+    authMode: selectedAuthMode,
+    hostedProxyUrl: $2("cfg-hosted-url").value.trim().replace(/\/+$/, ""),
+    licenseCode: $2("cfg-license-code").value.trim(),
+    hostedModel: $2("cfg-hosted-model").value || "deepseek-chat",
+    clientInstallId: currentSettings.clientInstallId
   };
 }
 function openSettingsModal() {
   populateSettingsForm();
   $2("settings-modal").classList.remove("hidden");
+  if (selectedAuthMode === "hosted_trial" && (currentSettings.hostedProxyUrl || "").trim()) {
+    refreshHostedQuotaStatus(currentSettings);
+  }
 }
 function closeSettingsModal() {
   $2("settings-modal").classList.add("hidden");
 }
 async function init() {
   currentSettings = await loadSettings();
+  selectedAuthMode = currentSettings.authMode || "byok";
   bookmarkStore = await loadBookmarkStore();
   updateProviderBadge();
+  if (currentSettings.authMode === "hosted_trial" && (currentSettings.hostedProxyUrl || "").trim()) {
+    refreshHostedQuotaStatus(currentSettings);
+  }
   const quickLangSel = $2("sel-page-trans-lang");
   quickLangSel.innerHTML = TRANSLATE_LANGUAGES.map(
     (l) => `<option value="${escapeHtml2(l.code)}">${escapeHtml2(l.label)}</option>`
@@ -68089,6 +68347,19 @@ async function init() {
     await refreshPaperFromActiveTab();
     showBanner("🗑️ 已清空当前论文的 AI 分析缓存（你的个人划线与备注已完整保留）。");
   });
+  $2("btn-mode-hosted").addEventListener("click", () => {
+    selectedAuthMode = "hosted_trial";
+    refreshAuthModeUi();
+    refreshHostedQuotaStatus(collectFormSettings());
+  });
+  $2("btn-mode-byok").addEventListener("click", () => {
+    selectedAuthMode = "byok";
+    refreshAuthModeUi();
+  });
+  $2("btn-refresh-quota").addEventListener("click", async () => {
+    const candidate = collectFormSettings();
+    await refreshHostedQuotaStatus(candidate);
+  });
   $2("cfg-provider").addEventListener("change", () => refreshProviderPresetUi(true));
   $2("cfg-enable-vision").addEventListener("change", refreshVisionFieldsUi);
   $2("cfg-vision-provider").addEventListener("change", refreshVisionFieldsUi);
@@ -68112,8 +68383,11 @@ async function init() {
     await saveSettings(currentSettings);
     quickLangSel.value = currentSettings.translateTargetLang || "zh-CN";
     updateProviderBadge();
+    if (currentSettings.authMode === "hosted_trial" && (currentSettings.hostedProxyUrl || "").trim()) {
+      await refreshHostedQuotaStatus(currentSettings);
+    }
     closeSettingsModal();
-    showBanner("✅ 设置已保存！Sci-Hub 镜像、默认翻译语种与 API 配置均已生效。");
+    showBanner("✅ 设置已保存！Sci-Hub 镜像、默认翻译语种与模型配置均已生效。");
   });
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;

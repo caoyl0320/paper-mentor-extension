@@ -1,10 +1,57 @@
 "use strict";
 (() => {
   // src/lib/llm.ts
+  function buildHostedHeaders(settings, paperKey, taskType) {
+    const headers = {};
+    if (settings.clientInstallId?.trim()) {
+      headers["X-PM-Client-Id"] = settings.clientInstallId.trim();
+    }
+    if (paperKey?.trim()) {
+      headers["X-PM-Paper-Key"] = paperKey.trim().slice(0, 240);
+    }
+    if (settings.licenseCode?.trim()) {
+      headers["X-PM-License-Code"] = settings.licenseCode.trim();
+    }
+    if (taskType?.trim()) {
+      headers["X-PM-Task"] = taskType.trim();
+    }
+    return headers;
+  }
+  function parseProxyErrorMessage(status, errText) {
+    let code = "";
+    let serverMessage = "";
+    try {
+      const parsed = JSON.parse(errText);
+      code = String(parsed?.error?.code || "");
+      serverMessage = String(parsed?.error?.message || "");
+    } catch {
+    }
+    if (status === 402 || code === "TRIAL_EXHAUSTED") {
+      return serverMessage || "免费体验额度已用完（最多 3 篇论文）。请点击右上角「⚙️ 设置」输入内测/订阅授权码解锁，或切换为「自填 API Key」模式继续使用。";
+    }
+    if (status === 429 && code === "DAILY_CAP_REACHED") {
+      return serverMessage || "今日全站免费体验通道已达上限，请明日再试，或切换为「自填 API Key」模式继续使用。";
+    }
+    if (status === 401 || status === 403) {
+      return serverMessage ? `授权验证失败 (${status})：${serverMessage}` : `API Key 或授权码无效 (${status})，请检查右上角「⚙️ 设置」。`;
+    }
+    return `API 请求失败 (${status}): ${serverMessage || errText.slice(0, 300) || "请稍后重试"}`;
+  }
   function resolveEndpointConfig(settings, useVision = false) {
+    const hostedUrl = (settings.hostedProxyUrl || "").trim().replace(/\/+$/, "");
+    if (settings.authMode === "hosted_trial" && hostedUrl) {
+      return {
+        isHosted: true,
+        isGeminiNative: false,
+        apiKey: "hosted-proxy",
+        baseUrl: hostedUrl,
+        model: (settings.hostedModel || "deepseek-chat").trim()
+      };
+    }
     if (useVision && settings.enableVision) {
       if (settings.visionProvider === "same") {
         return {
+          isHosted: false,
           isGeminiNative: settings.provider === "gemini",
           apiKey: settings.apiKey.trim(),
           baseUrl: settings.baseUrl.trim().replace(/\/+$/, ""),
@@ -12,6 +59,7 @@
         };
       }
       return {
+        isHosted: false,
         isGeminiNative: settings.visionProvider === "gemini",
         apiKey: (settings.visionApiKey || settings.apiKey).trim(),
         baseUrl: settings.visionBaseUrl.trim().replace(/\/+$/, ""),
@@ -19,6 +67,7 @@
       };
     }
     return {
+      isHosted: false,
       isGeminiNative: settings.provider === "gemini",
       apiKey: settings.apiKey.trim(),
       baseUrl: settings.baseUrl.trim().replace(/\/+$/, ""),
@@ -27,8 +76,11 @@
   }
   async function streamLlmCompletion(opts) {
     const cfg = resolveEndpointConfig(opts.settings, opts.useVisionEndpoint);
-    if (!cfg.apiKey) {
-      throw new Error("请先点击右上角「⚙️ API 设置」填写你的 API Key（如 DeepSeek API Key）。");
+    if (opts.settings.authMode === "hosted_trial" && !cfg.isHosted) {
+      throw new Error("请先点击右上角「⚙️ 设置」填写免 Key 代理地址，或切换为「自填 API Key」。");
+    }
+    if (!cfg.isHosted && !cfg.apiKey) {
+      throw new Error("请先点击右上角「⚙️ 设置」填写你的 API Key，或切换至「☁️ 免 Key 体验 / 授权」。");
     }
     if (cfg.isGeminiNative) {
       return streamGeminiNative(cfg, opts);
@@ -67,18 +119,22 @@
     if (opts.jsonMode && !cfg.model.includes("reasoner")) {
       body.response_format = { type: "json_object" };
     }
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${cfg.apiKey}`,
+      ...cfg.isHosted ? buildHostedHeaders(opts.settings, opts.paperKey, opts.taskType) : {}
+    };
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${cfg.apiKey}`
-      },
+      headers,
       body: JSON.stringify(body),
       signal: opts.signal
     });
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
-      throw new Error(`API 请求失败 (${response.status}): ${errText.slice(0, 300) || response.statusText}`);
+      throw new Error(
+        cfg.isHosted ? parseProxyErrorMessage(response.status, errText) : `API 请求失败 (${response.status}): ${errText.slice(0, 300) || response.statusText}`
+      );
     }
     if (!response.body) {
       const data = await response.json();
@@ -443,6 +499,9 @@
     return results;
   }
 
+  // src/config/hosted.ts
+  var DEFAULT_HOSTED_PROXY_URL = true ? "".trim().replace(/\/+$/, "") : "";
+
   // src/lib/storage.ts
   var DEFAULT_SETTINGS = {
     provider: "deepseek",
@@ -457,15 +516,53 @@
     translateTargetLang: "zh-CN",
     translateMode: "bilingual",
     sciHubMirror: "https://sci-hub.se",
-    easyScholarKey: ""
+    easyScholarKey: "",
+    authMode: DEFAULT_HOSTED_PROXY_URL ? "hosted_trial" : "byok",
+    hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
+    licenseCode: "",
+    hostedModel: "deepseek-chat"
   };
   var SETTINGS_KEY = "paper_mentor_llm_settings_v1";
   var METRICS_PREFIX = "paper_mentor_metrics_v1:";
   var METRICS_TTL_MS = 7 * 24 * 3600 * 1e3;
   var CGRAPH_TTL_MS = 3 * 24 * 3600 * 1e3;
+  function generateInstallId() {
+    try {
+      if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `pm-${crypto.randomUUID()}`;
+      }
+    } catch {
+    }
+    return `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
   async function loadSettings() {
     const res = await chrome.storage.local.get(SETTINGS_KEY);
-    return { ...DEFAULT_SETTINGS, ...res[SETTINGS_KEY] || {} };
+    const stored = res[SETTINGS_KEY] || {};
+    const merged = { ...DEFAULT_SETTINGS, ...stored };
+    let shouldPersist = false;
+    if (!merged.clientInstallId) {
+      merged.clientInstallId = generateInstallId();
+      shouldPersist = true;
+    }
+    if (!merged.hostedProxyUrl && DEFAULT_HOSTED_PROXY_URL) {
+      merged.hostedProxyUrl = DEFAULT_HOSTED_PROXY_URL;
+      shouldPersist = true;
+    }
+    if (!stored.authMode) {
+      if (DEFAULT_HOSTED_PROXY_URL && !(stored.apiKey || "").trim()) {
+        merged.authMode = "hosted_trial";
+      } else if ((stored.apiKey || "").trim()) {
+        merged.authMode = "byok";
+      }
+      shouldPersist = true;
+    }
+    if (!merged.hostedModel) {
+      merged.hostedModel = "deepseek-chat";
+    }
+    if (shouldPersist) {
+      await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
+    }
+    return merged;
   }
   async function loadCachedJournalMetrics(key) {
     const storageKey = METRICS_PREFIX + key.toLowerCase();

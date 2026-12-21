@@ -9,6 +9,7 @@ import {
   PaperHighlightNote,
   ProviderId,
 } from '../types/paper';
+import { DEFAULT_HOSTED_PROXY_URL } from '../config/hosted';
 
 export const PROVIDER_PRESETS: Record<
   ProviderId,
@@ -84,6 +85,10 @@ export const DEFAULT_SETTINGS: LlmSettings = {
   translateMode: 'bilingual',
   sciHubMirror: 'https://sci-hub.se',
   easyScholarKey: '',
+  authMode: DEFAULT_HOSTED_PROXY_URL ? 'hosted_trial' : 'byok',
+  hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
+  licenseCode: '',
+  hostedModel: 'deepseek-chat',
 };
 
 const SETTINGS_KEY = 'paper_mentor_llm_settings_v1';
@@ -95,9 +100,47 @@ const CGRAPH_PREFIX = 'paper_mentor_cgraph_v1:';
 const METRICS_TTL_MS = 7 * 24 * 3600 * 1000;
 const CGRAPH_TTL_MS = 3 * 24 * 3600 * 1000;
 
+function generateInstallId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `pm-${crypto.randomUUID()}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  return `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export async function loadSettings(): Promise<LlmSettings> {
   const res = await chrome.storage.local.get(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...(res[SETTINGS_KEY] || {}) };
+  const stored = (res[SETTINGS_KEY] || {}) as Partial<LlmSettings>;
+  const merged: LlmSettings = { ...DEFAULT_SETTINGS, ...stored };
+  let shouldPersist = false;
+
+  if (!merged.clientInstallId) {
+    merged.clientInstallId = generateInstallId();
+    shouldPersist = true;
+  }
+  if (!merged.hostedProxyUrl && DEFAULT_HOSTED_PROXY_URL) {
+    merged.hostedProxyUrl = DEFAULT_HOSTED_PROXY_URL;
+    shouldPersist = true;
+  }
+  if (!stored.authMode) {
+    if (DEFAULT_HOSTED_PROXY_URL && !(stored.apiKey || '').trim()) {
+      merged.authMode = 'hosted_trial';
+    } else if ((stored.apiKey || '').trim()) {
+      merged.authMode = 'byok';
+    }
+    shouldPersist = true;
+  }
+  if (!merged.hostedModel) {
+    merged.hostedModel = 'deepseek-chat';
+  }
+
+  if (shouldPersist) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
+  }
+  return merged;
 }
 
 export async function saveSettings(settings: LlmSettings): Promise<void> {

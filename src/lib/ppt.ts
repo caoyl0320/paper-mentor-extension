@@ -544,6 +544,7 @@ export async function generateAcademicPptDeck(
     const rawS1 = await streamLlmCompletion({
       settings,
       signal,
+      paperKey: paper.cacheKey,
       temperature: 0.25,
       jsonMode: true,
       messages: [
@@ -680,6 +681,7 @@ export async function generateAcademicPptDeck(
       const rawChunk = await streamLlmCompletion({
         settings,
         signal,
+        paperKey: paper.cacheKey,
         temperature: 0.2,
         jsonMode: true,
         messages: [

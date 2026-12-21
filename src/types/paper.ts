@@ -21,6 +21,12 @@ export interface LlmSettings {
   translateMode?: 'bilingual' | 'replace';
   sciHubMirror?: string;
   easyScholarKey?: string;
+  /** v0.5 hosted zero-key proxy, 3-paper trial & license settings */
+  authMode?: 'hosted_trial' | 'byok';
+  hostedProxyUrl?: string;
+  licenseCode?: string;
+  hostedModel?: string;
+  clientInstallId?: string;
 }
 
 export interface PaperParagraph {
@@ -436,3 +442,16 @@ export interface CitationGraphData {
   sourcesUsed: string[];
   fetchedAt: number;
 }
+
+export interface HostedQuotaInfo {
+  ok: boolean;
+  tier: 'trial' | 'licensed';
+  freeLimit: number;
+  papersUsed: number;
+  papersRemaining: number;
+  licenseValid: boolean;
+  licenseLabel: string;
+  dailyRequestsUsed: number;
+  dailyMaxRequests: number;
+}
+

@@ -1084,5 +1084,183 @@ try {
   fs.rmSync(tmpAuthor5Path, { force: true });
 }
 
+/* ==================== v0.5 Cloudflare Worker Proxy & Hosted LLM Helpers ==================== */
+console.log('\n--- v0.5 Hosted Proxy & Multi-Model Routing Tests ---');
+const { createWorkerHandler, resolveUpstreamConfig, stripImagePartsForTextModel } = await import(
+  '../proxy/cloudflare-worker/worker.js'
+);
+
+// 1. Multi-model routing + graceful DeepSeek fallback
+const rDefault = resolveUpstreamConfig('deepseek-chat', { DEEPSEEK_API_KEY: 'ds-key' });
+if (rDefault.provider !== 'deepseek' || rDefault.model !== 'deepseek-chat') {
+  throw new Error('Expected default deepseek-chat route');
+}
+const rReasoner = resolveUpstreamConfig('deepseek-reasoner', { DEEPSEEK_API_KEY: 'ds-key' });
+if (rReasoner.provider !== 'deepseek' || rReasoner.model !== 'deepseek-reasoner') {
+  throw new Error('Expected deepseek-reasoner route');
+}
+const rGeminiFallback = resolveUpstreamConfig('gemini-2.5-flash', { DEEPSEEK_API_KEY: 'ds-key' });
+if (rGeminiFallback.provider !== 'deepseek') {
+  throw new Error('Expected gemini request without GEMINI_API_KEY to fall back to deepseek');
+}
+const rGeminiDirect = resolveUpstreamConfig('gemini-2.5-flash', {
+  DEEPSEEK_API_KEY: 'ds-key',
+  GEMINI_API_KEY: 'gm-key',
+});
+if (rGeminiDirect.provider !== 'gemini' || !rGeminiDirect.supportsVision) {
+  throw new Error('Expected gemini route with vision enabled when GEMINI_API_KEY is set');
+}
+const rClaudeOR = resolveUpstreamConfig('claude-3.7-sonnet', {
+  DEEPSEEK_API_KEY: 'ds-key',
+  OPENROUTER_API_KEY: 'or-key',
+});
+if (rClaudeOR.provider !== 'openrouter' || rClaudeOR.model !== 'anthropic/claude-3.7-sonnet') {
+  throw new Error('Expected Claude request to route through OpenRouter');
+}
+const stripped = stripImagePartsForTextModel([
+  {
+    role: 'user',
+    content: [
+      { type: 'text', text: 'Analyze Fig. 1' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } },
+    ],
+  },
+]);
+if (typeof stripped[0].content !== 'string' || !stripped[0].content.includes('Analyze Fig. 1')) {
+  throw new Error('stripImagePartsForTextModel failed to flatten multimodal message');
+}
+
+// 2. Worker handler: health, ping bypass, same-paper dedup, 3-paper limit, 402, license bypass
+const memStore = new Map();
+let upstreamCalls = 0;
+const mockFetch = async () => {
+  upstreamCalls++;
+  return new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+};
+const workerEnv = {
+  DEEPSEEK_API_KEY: 'sk-test-secret',
+  BETA_PASSCODES: 'PM2026,LAB-VIP',
+  FREE_PAPER_LIMIT: '3',
+  DAILY_MAX_REQUESTS: '50',
+};
+const handler = createWorkerHandler({ fetchFn: mockFetch, memoryStore: memStore });
+
+const healthResp = await handler.fetch(new Request('https://proxy.test/v1/health'), workerEnv);
+const healthJson = await healthResp.json();
+if (!healthJson.ok || !healthJson.providers.deepseek || healthJson.providers.gemini) {
+  throw new Error('Unexpected /v1/health payload: ' + JSON.stringify(healthJson));
+}
+
+const sendChat = (paperKey, extraHeaders = {}, model = 'deepseek-chat') =>
+  handler.fetch(
+    new Request('https://proxy.test/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-PM-Client-Id': 'pm-user-1',
+        'X-PM-Paper-Key': paperKey,
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ model, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    }),
+    workerEnv
+  );
+
+// Ping should not consume a paper slot
+const pingResp = await sendChat('doi:ping-only', { 'X-PM-Task': 'ping' });
+if (pingResp.status !== 200 || pingResp.headers.get('X-PM-Papers-Used') !== '0') {
+  throw new Error('Ping request should not consume free paper quota');
+}
+
+// 3 requests on the SAME paper count as 1 paper
+for (let i = 0; i < 3; i++) {
+  const r = await sendChat('doi:10.1038/paper-1');
+  if (r.status !== 200 || r.headers.get('X-PM-Papers-Used') !== '1') {
+    throw new Error(`Expected paper-1 dedup to stay at 1 used, got ${r.headers.get('X-PM-Papers-Used')}`);
+  }
+}
+
+// Papers 2 and 3 allowed
+const r2 = await sendChat('doi:10.1038/paper-2');
+const r3 = await sendChat('doi:10.1038/paper-3');
+if (r2.status !== 200 || r3.status !== 200 || r3.headers.get('X-PM-Papers-Remaining') !== '0') {
+  throw new Error('Expected papers 2 and 3 to succeed and leave 0 remaining');
+}
+
+// Paper 4 blocked with HTTP 402 TRIAL_EXHAUSTED
+const r4 = await sendChat('doi:10.1038/paper-4');
+const r4Body = await r4.json();
+if (r4.status !== 402 || r4Body?.error?.code !== 'TRIAL_EXHAUSTED') {
+  throw new Error(`Expected 402 TRIAL_EXHAUSTED on 4th paper, got ${r4.status} ${JSON.stringify(r4Body)}`);
+}
+
+// Paper 4 with valid beta passcode succeeds
+const r4Licensed = await sendChat('doi:10.1038/paper-4', { 'X-PM-License-Code': 'PM2026' });
+if (r4Licensed.status !== 200 || r4Licensed.headers.get('X-PM-Tier') !== 'licensed') {
+  throw new Error('Expected valid beta passcode to bypass 3-paper limit');
+}
+
+// Quota endpoint reflects licensed state
+const quotaResp = await handler.fetch(
+  new Request('https://proxy.test/v1/quota', {
+    headers: { 'X-PM-Client-Id': 'pm-user-1', 'X-PM-License-Code': 'PM2026' },
+  }),
+  workerEnv
+);
+const quotaJson = await quotaResp.json();
+if (!quotaJson.licenseValid || quotaJson.papersUsed !== 3) {
+  throw new Error('Unexpected /v1/quota response: ' + JSON.stringify(quotaJson));
+}
+
+// 3. src/lib/llm.ts hosted helper functions
+const tmpLlmTestPath = path.join(process.cwd(), 'scripts', '.tmp-llm-test.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/llm.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpLlmTestPath,
+  });
+  const { buildHostedHeaders, parseProxyErrorMessage } = await import(
+    pathToFileURL(tmpLlmTestPath).href + `?t=${Date.now()}`
+  );
+  const hdrs = buildHostedHeaders(
+    {
+      provider: 'deepseek',
+      apiKey: '',
+      baseUrl: '',
+      model: 'deepseek-chat',
+      enableVision: false,
+      visionProvider: 'qwen_vl',
+      visionApiKey: '',
+      visionBaseUrl: '',
+      visionModel: '',
+      clientInstallId: 'pm-test-uuid',
+      licenseCode: 'PM2026',
+    },
+    'doi:10.1038/abc',
+    'ping'
+  );
+  if (
+    hdrs['X-PM-Client-Id'] !== 'pm-test-uuid' ||
+    hdrs['X-PM-Paper-Key'] !== 'doi:10.1038/abc' ||
+    hdrs['X-PM-License-Code'] !== 'PM2026' ||
+    hdrs['X-PM-Task'] !== 'ping'
+  ) {
+    throw new Error('buildHostedHeaders mismatch: ' + JSON.stringify(hdrs));
+  }
+  const msg402 = parseProxyErrorMessage(402, JSON.stringify({ error: { code: 'TRIAL_EXHAUSTED' } }));
+  if (!msg402.includes('3 篇')) {
+    throw new Error('parseProxyErrorMessage 402 missing Chinese quota hint: ' + msg402);
+  }
+  console.log(`v0.5 proxy & llm helper tests passed (upstream mock calls=${upstreamCalls})`);
+} finally {
+  fs.rmSync(tmpLlmTestPath, { force: true });
+}
+
 console.log('\nALL v0.5 TESTS PASSED!');
 
