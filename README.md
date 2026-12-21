@@ -1,78 +1,77 @@
-# 🧬 PaperMentor 研读导师 · AI 论文极限消化 Chrome 插件
+# 🧬 PaperMentor 研读导师 v0.4 · 学术精读与PPT/引文网全能版
 
-> **让看英文顶刊不再是“生硬机翻 + 来回点大图”，而是“博士生导师坐在一旁带你逐段、逐子图把科研逻辑揉碎消化到极限”。**
+> **“从英文顶刊极限消化到组会高水准汇报一步到位：智能学术 PPT 生成与 `.pptx` 导出、跨标签页秒级定位、内置 PDF 阅读器批注、42 语种划词与整页双语翻译、期刊影响因子自动显示、Sci-Hub/OA 一键下载、自定义文件夹收藏夹与交互式文献引文神经网络。”**
 
-专为生命科学及理工科本科生、研究生打造。无需下载 PDF 再来回切换窗口上传，直接在 Chrome / Edge 打开期刊官网论文页即可一键展开侧边栏精读。
-
----
-
-## ✨ 四大核心能力（MVP v0.1）
-
-1. **🦴 30 秒全局骨架导读**
-   - 一句话人话总结（TL;DR）、领域研究空白（Research Gap）、核心科学假说、实验技术路线图、关联到每张 Figure 的核心证据链、文章局限性与课题借鉴启发。
-2. **📖 逐段“导师带读”拆解 + 网页双语内嵌批注**
-   - 按 `核心正文` / `Abstract` / `Intro` / `Results` / `Discussion` / `Methods` 智能分类过滤。
-   - 标注每段的**论证角色**（如*指出研究空白 / 核心实验结果 / 排他对照验证*）、**导师大白话精讲**、**A → B → C 逻辑推进链**与**生物学专业术语释义**。
-   - 支持 **`📍 定位`** 一键高亮跳转左侧网页原文，或勾选 **`📌 嵌入网页正文对照读`** 将中文导师批注直接插入英文段落下方。
-3. **🖼️ Figure 高清原图自动提取 + 逐子图 (Panel a/b/c...) 精讲**
-   - 自动将期刊网页缩略图无损升级为**高清原图**（如 Nature `/lw685/` → `/full/`、Cell/ScienceDirect `_lrg.jpg`、bioRxiv `.large.jpg` 等）。
-   - 支持在左侧宽屏网页一键弹出**可无级滚轮缩放 & 拖拽的高清原图检视器**，同时右侧侧边栏同屏展示 **Panel a / b / c... 逐子图实验分组、阴阳性对照逻辑、横纵坐标与结论拆解**。
-   - **纯文本模型友好**：默认使用 **DeepSeek** 时，自动打包「完整子图图注 + 正文所有讨论该图的实验结果段落」进行深度图文联读；也支持随时在设置中开启 **Qwen-VL / Gemini / GPT-4o** 多模态像素直读。
-4. **🎤 一键生成组会汇报 PPT 提纲讲稿 + Markdown 全文笔记导出**
-   - 自动规划 8~10 页 Journal Club 组会 PPT（含每页配图建议、第一人称脱稿口述讲稿 + **导师最可能追问的 3 个刁钻问题与回答预案**）。
-   - 内置**基于本文全文与图注的随时追问对话框**。
-   - 一键下载或复制完整 `.md` 精读笔记（含高清图直链），无缝导入 **Obsidian / Notion / 思源笔记**。
-   - **DOI 级本地缓存**：同一篇论文精读过的内容自动保存在本地浏览器，再次打开秒出，不重复消耗 Token。
+> [!NOTE]
+> **四版本独立并存说明（绝不覆盖旧版）**：
+> | 分支 | 版本 | 核心定位 |
+> | :--- | :--- | :--- |
+> | `main` | `v0.1.0` | 基础精读 MVP（全局骨架 + 逐段带读 + 高清大图逐子图精讲 + 组会提纲导出） |
+> | `v0.2-voice-mentor` | `v0.2.0` | 语音导师伴读版（实时语音问答 + 视线划词感知 + 秒级滚屏定位） |
+> | `v0.3-notes-attachments` | `v0.3.0` | 高亮笔记与审稿附件版（持久化多色划线备注 + 透明审稿意见/SI PDF/Source Data XLSX 本地解析） |
+> | **`v0.4-ppt-generator`（本分支）** | **`v0.4.0`** | **学术全能版（保留 v0.1~v0.3 全部能力，新增 PPT/机制图导出、精准跨标签定位、PDF 阅读器批注、42 语种翻译、IF 分区徽章、Sci-Hub/OA 下载、收藏夹文件夹与引文神经网络）** |
 
 ---
 
-## 📚 已优先适配的学术站点
+## ✨ v0.4 全量核心新特性
 
-- **Nature Portfolio / Springer Nature / BMC**（`nature.com`、`link.springer.com`、`biomedcentral.com`）
-- **Cell Press**（`cell.com`）
-- **ScienceDirect / Elsevier**（`sciencedirect.com`）
-- **PubMed / PubMed Central**（`pmc.ncbi.nlm.nih.gov`、`pubmed.ncbi.nlm.nih.gov`）
-- **PNAS**（`pnas.org`）、**EMBO Press**（`embopress.org`）、**Science**（`science.org`）、**eLife**（`elifesciences.org`）、**Wiley**（`onlinelibrary.wiley.com`）
-- **bioRxiv / medRxiv**、**arXiv HTML / ar5iv** + 通用学术网页智能兜底解析
+### 1. 🎞️ 智能学术 PPT 工作台（含机制卡通图 + 逐页演讲备注）
+* 三套配色主题（`navy` 深蓝顶刊 / `emerald` 生科青绿 / `minimal` 极简灰白），16:9 交互预览，支持在线微调标题、要点与备注。
+* 自动汇总原文 `References` 与 **PubMed E-utilities** 真实背景文献（零编造）。
+* 自动绘制 BioRender 风格双机制卡通图（背景假设模式图 + Working Model），高清 PNG 嵌入 `.pptx`。
+* 覆盖全部主图与高频关联附图，每一页均生成自然流利中文演讲备注并写入 `.pptx` 备注栏（支持 TTS 试听）。
+
+### 2. 📍 精准网页定位修复（跨标签页 + 多级兜底）
+* 点击「📍 网页定位」或「📍 PDF定位」自动切回对应论文/PDF 标签页（已关闭则自动重新打开再定位）。
+* 多级匹配兜底：`mark` ID → 自动恢复划线 → 原文文本锚点（`exact`/`prefix`/`suffix`）→ 所属段落容器，居中滚屏并伴随青绿脉冲闪烁动画。
+* 切换标签页时自动清理非当前论文的旧笔记列表，彻底避免串台。
+
+### 3. 📖 内置 PaperMentor PDF 批注阅读器
+* 解决 Chrome 原生 PDF 阅读器无法注入插件的问题：附件卡片新增 **「📖 阅读器打开（可批注）」**；打开原生 PDF 标签页时侧边栏也会一键提示转入内置阅读器。
+* 基于 `pdf.js v4` Canvas + 精准文本层（`TextLayer`），支持 4 色高亮、备注气泡、42 语种划词翻译、页面缩放与跳转。
+* PDF 批注自动关联主论文并同步显示在主论文的 **「🖍️ 笔记」** 页签中，点击即可一键定位到具体页码和划线位置。
+
+### 4. 🌐 42 语种划词/划句翻译 + 一键整页翻译
+* 覆盖全球 42 种主流语种（简/繁中、英、日、韩、法、德、西、葡、俄、阿、印地、意、荷、土、越、泰、印尼、波兰、乌克兰等），自动记住上次选择。
+* 主用免费 Google 翻译接口（单词支持词性与多义词典），异常时自动回退至你的大模型（如 DeepSeek）。
+* **整页翻译**：支持「双语对照」（默认，完全不破坏原有划线与公式）与「仅译文」两种模式，可随时一键开关与实时切换语种。
+
+### 5. 📊 期刊影响因子（IF）& 分区自动查询与页面展示
+* 内置 120+ 生物医学与综合核心期刊 JCR IF / 分区 / 中科院分区参考表（零延迟），并融合 **CrossRef + OpenAlex（2 年均引与 h-index）+ 被引次数** 全学科实时查询，本地缓存 7 天。
+* 可选在设置页填入 **EasyScholar SecretKey** 获取官方最新精确值与分区。
+* 自动在论文标题下方注入精致指标徽章条，并同步显示在侧边栏顶部与收藏夹卡片中。
+
+### 6. 🔓 内置 Sci-Hub 一键下载 + 官方免费 OA PDF
+* 论文页面、侧边栏顶部、收藏夹卡片与引文网络节点均提供 **「🔓 Sci-Hub」** 一键新标签页跳转（支持在设置页切换 `sci-hub.se` / `st` / `ru` / `ren` 或自定义镜像）。
+* 同步通过 **Unpaywall** 探测官方免费 OA PDF，提供 **「🟢 OA PDF」** 按钮直接用内置 PDF 阅读器打开批注。
+
+### 7. ⭐ 自定义文件夹收藏夹
+* 顶部点击 **「☆ 收藏」** 一键归档论文（预置「精读中」「课题相关」「待汇报」，支持新建、重命名、删除自定义文件夹）。
+* 自动关联每篇论文的 IF、分区、划线笔记数，支持跨文件夹移动、搜索重开与 **JSON 一键导出/导入备份**。
+
+### 8. 🕸️ 文献引用 & 被引用神经网络（Citation Neural Graph）
+* 融合 **OpenAlex + Europe PMC + 原文参考文献兜底**，确保新老论文均可绘制关联关系网（含节点间交叉引用连线）。
+* 支持鼠标滚轮缩放、拖拽平移、悬停预览；**单击节点**查看详情/Sci-Hub/二级展开网络；**双击节点**直接在新标签页跳转该文献网页继续研读。
 
 ---
 
-## 🚀 零门槛安装步骤（电脑无需安装 Node.js！）
+## 🚀 安装与体验 v0.4（电脑无需装 Node.js）
 
-仓库中已内置编译好的 **[`dist/`](./dist) 插件成品文件夹**，下载即可直接装进 Chrome / Edge：
-
-### 第 1 步：下载代码到你电脑
-- **方式 A（最简单，无需命令行）**：点击本仓库页面右上角绿色的 **`<> Code`** 按钮 → 点击 **`Download ZIP`** → 解压到你电脑任意固定文件夹（如桌面或文档目录）。
-- **方式 B（使用 Git，后续更新只需 `git pull`）**：
-  ```bash
-  git clone https://github.com/caoyl0320/paper-mentor-extension.git
-  ```
-
-### 第 2 步：加载到 Chrome（或 Edge）浏览器
-1. 打开 Chrome 浏览器，在地址栏输入 `chrome://extensions/` 并回车（Edge 浏览器输入 `edge://extensions/`）。
-2. 打开页面右上角的 **「开发者模式」(Developer mode)** 开关。
-3. 点击左上角的 **「加载已解压的扩展程序」(Load unpacked)**。
-4. **注意：选中刚解压目录里面的 `dist` 文件夹**（不要选外层根目录，选里面包含 `manifest.json` 的那个 `dist` 文件夹）！
-5. 点击浏览器右上角拼图图标 🧩，把 **PaperMentor 研读导师** 固定（Pin 📌）到工具栏。
-
-### 第 3 步：填入你的 DeepSeek API Key 并实测
-1. 打开测试文献（例如：[Nature Communications: PARP1-HPF1 structure and dynamics...](https://www.nature.com/articles/s41467-026-69375-3)）。
-2. 点击网页右下角悬浮胶囊 **「🧬 AI 论文导师精读」**（或点击浏览器右上角插件图标）打开右侧精读面板。
-3. 在弹出的 **「⚙️ 大模型 API 设置」** 中：
-   - 服务商默认已选好 **DeepSeek 官方**（Base URL `https://api.deepseek.com`，模型 `deepseek-chat`）。
-   - 粘贴你的 DeepSeek API Key（`sk-...`）→ 点击 **「🔌 测试连接」** → 点击 **「💾 保存设置」**。
-4. 现在你可以直接体验：
-   - 点击 **「✨ 一键生成导师全局导读」**
-   - 切换到 **「📖 逐段带读」** 拆解 `Intro` / `Results`，并勾选 **「📌 嵌入网页正文对照读」**
-   - 切换到 **「🖼️ 图表精讲」**（或直接点击网页里每张图上方的 `🔍 原地看高清大图` / `🧬 AI 逐子图精讲` 按钮）！
+1. 点击本分支页面右上角绿色 **`<> Code`** → **`Download ZIP`**，解压到一个**新文件夹**（例如 `paper-mentor-v0.4`）；或执行：
+   ```bash
+   git clone -b v0.4-ppt-generator https://github.com/caoyl0320/paper-mentor-extension.git paper-mentor-v0.4
+   ```
+2. Chrome 打开 `chrome://extensions/` → 开启 **「开发者模式」** → **「加载已解压的扩展程序」** → 选中解压文件夹内的 **`dist`**（名称显示为 `PaperMentor 研读导师 v0.4`）。
+3. 打开测试文献（[Nature Communications `s41467-026-69375-3`](https://www.nature.com/articles/s41467-026-69375-3)）即可体验标题下 IF 徽章、Sci-Hub/OA 快捷下载、42 语种划词/整页翻译、PDF 附件批注阅读器、自定义收藏夹、引文神经网络及一键 PPT `.pptx` 导出。
 
 ---
 
-## 🛠️ 开发者二次开发指南（如需自己修改源码）
+## 🛠️ 开发者构建与测试
 
 ```bash
 npm install
-npm test        # 运行期刊 DOM 与高清图解析器自动化测试
-npm run build   # 重新编译打包到 dist/
+npx tsc --noEmit  # TypeScript 严格类型检查
+npm test          # 全链路离线与 JSDOM 自动化测试（解析、定位、翻译、IF、Sci-Hub、引文网、PPTX）
+npm run build     # 编译 background/content/sidepanel/pdfviewer 与 pdf.worker.mjs 到 dist/
 ```
-修改重新编译后，回到 `chrome://extensions/` 点击插件卡片上的刷新图标 🔄 即可生效。
+

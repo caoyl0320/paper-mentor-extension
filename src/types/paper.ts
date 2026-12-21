@@ -16,6 +16,11 @@ export interface LlmSettings {
   visionApiKey: string;
   visionBaseUrl: string;
   visionModel: string;
+  /** v0.4 translation, Sci-Hub & journal metrics settings */
+  translateTargetLang?: string;
+  translateMode?: 'bilingual' | 'replace';
+  sciHubMirror?: string;
+  easyScholarKey?: string;
 }
 
 export interface PaperParagraph {
@@ -39,6 +44,76 @@ export interface PaperFigure {
   referencingParagraphIds: string[];
 }
 
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
+
+export interface PaperHighlightNote {
+  id: string;
+  cacheKey: string;
+  paragraphId?: string;
+  paragraphIndex?: number;
+  sectionTitle?: string;
+  startOffset: number;
+  endOffset: number;
+  exact: string;
+  prefix: string;
+  suffix: string;
+  color: HighlightColor;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+  /** v0.4 PDF & cross-tab locate metadata */
+  sourceType?: 'webpage' | 'pdf';
+  sourceUrl?: string;
+  attachmentId?: string;
+  attachmentTitle?: string;
+  pageNumber?: number;
+}
+
+export type AttachmentCategory =
+  | 'peer_review'
+  | 'source_data'
+  | 'supplementary'
+  | 'reporting_summary'
+  | 'media'
+  | 'code_data_repo';
+
+export interface PaperAttachment {
+  id: string;
+  category: AttachmentCategory;
+  title: string;
+  url: string;
+  fileType: 'pdf' | 'xlsx' | 'csv' | 'docx' | 'zip' | 'video' | 'html' | 'external';
+  description?: string;
+  parseSupported: boolean;
+}
+
+export interface DatabaseAccession {
+  database: string;
+  accession: string;
+  url: string;
+  context?: string;
+}
+
+export interface SpreadsheetSheetPreview {
+  name: string;
+  totalRows: number;
+  totalCols: number;
+  previewRows: string[][];
+}
+
+export interface ParsedAttachmentRecord {
+  attachmentId: string;
+  title: string;
+  category: AttachmentCategory;
+  fileType: PaperAttachment['fileType'];
+  parsedAt: number;
+  pageCount?: number;
+  sheets?: SpreadsheetSheetPreview[];
+  extractedText: string;
+  truncated?: boolean;
+  aiAnalysisMarkdown?: string;
+}
+
 export interface ExtractedPaper {
   cacheKey: string; // DOI or normalized URL
   url: string;
@@ -52,6 +127,12 @@ export interface ExtractedPaper {
   abstractText: string;
   paragraphs: PaperParagraph[];
   figures: PaperFigure[];
+  attachments: PaperAttachment[];
+  accessions: DatabaseAccession[];
+  dataAvailabilityText: string;
+  codeAvailabilityText: string;
+  peerReviewHtmlText: string;
+  references: PaperReference[];
   extractedAt: number;
 }
 
@@ -62,6 +143,26 @@ export interface ParagraphAnalysis {
   logicChain: string; // 因果/实验逻辑链
   keyTerms: Array<{ term: string; meaning: string }>;
   takeaway: string; // 一句话核心记忆点
+}
+
+export interface ReadingContext {
+  selectedText: string;
+  selectedParagraphId?: string;
+  visibleParagraphIds: string[];
+  visibleFigureIds: string[];
+  activeLightboxTitle?: string;
+}
+
+export interface VoiceChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: number;
+  viaVoice?: boolean;
+  contextSummary?: string;
+  locatedParagraphIds?: string[];
+  locatedFigureIds?: string[];
+  openFigureId?: string;
 }
 
 export interface PaperAnalysisCache {
@@ -75,4 +176,187 @@ export interface PaperAnalysisCache {
   figures: Record<string, string>; // figureId -> markdown breakdown
   labMeetingMarkdown?: string;
   chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  voiceHistory?: VoiceChatTurn[];
+  parsedAttachments?: Record<string, ParsedAttachmentRecord>;
+  includeAttachmentsInQa?: boolean;
+  pptDeck?: PptDeckSpec;
+}
+
+export interface PaperReference {
+  index: number;
+  refId: string;
+  rawText: string;
+  title: string;
+  firstAuthor?: string;
+  journal?: string;
+  year?: string;
+  doi?: string;
+  pmid?: string;
+  url?: string;
+  citedInIntro: boolean;
+}
+
+export interface RelatedLiteratureItem {
+  id: string;
+  source: 'paper_ref' | 'pubmed_search';
+  title: string;
+  authors?: string;
+  journal?: string;
+  year?: string;
+  doi?: string;
+  pmid?: string;
+  url?: string;
+  abstractSnippet?: string;
+  citedInIntro?: boolean;
+  relevanceTag?: string;
+}
+
+export type BioCartoonGlyph =
+  | 'cell_membrane'
+  | 'nucleus'
+  | 'gene_dna'
+  | 'protein_complex'
+  | 'receptor_channel'
+  | 'mitochondria'
+  | 'vesicle_exosome'
+  | 'microbe_virus'
+  | 'small_molecule'
+  | 'pathway_arrow_cycle';
+
+export interface MechanismStageSpec {
+  stepNumber: number;
+  title: string;
+  subtitle: string;
+  glyph: BioCartoonGlyph;
+  highlightColor?: string;
+  keyEntities: string[];
+  outcomeBadge: string;
+}
+
+export interface MechanismDiagramSpec {
+  diagramKind: 'background_hypothesis' | 'final_working_model';
+  title: string;
+  subtitle: string;
+  stages: MechanismStageSpec[];
+  bottomTakeaway: string;
+}
+
+export type PptThemeId = 'navy' | 'emerald' | 'minimal';
+
+export type PptSlideKind =
+  | 'cover'
+  | 'background_literature'
+  | 'background_cartoon'
+  | 'research_design'
+  | 'main_figure'
+  | 'supp_figure'
+  | 'working_model_cartoon'
+  | 'limitations_future';
+
+export interface PptLiteraturePoint {
+  point: string;
+  evidenceSummary: string;
+  citationLabel: string;
+  doiOrUrl?: string;
+}
+
+export interface PptSlideSpec {
+  slideId: string;
+  slideIndex: number;
+  kind: PptSlideKind;
+  sectionTag: string;
+  actionTitle: string;
+  subtitle?: string;
+  bullets: string[];
+  highlightCallout?: string;
+  figureId?: string;
+  figureLabel?: string;
+  figureImageUrl?: string;
+  figureDataUrl?: string;
+  suppSourceTitle?: string;
+  literaturePoints?: PptLiteraturePoint[];
+  diagramSpec?: MechanismDiagramSpec;
+  speakerNotes: string;
+}
+
+export interface PptDeckSpec {
+  deckTitle: string;
+  subtitle: string;
+  theme: PptThemeId;
+  generatedAt: number;
+  relatedLiterature: RelatedLiteratureItem[];
+  slides: PptSlideSpec[];
+  totalWordCount?: number;
+}
+
+/* ==================== v0.4: Journal Metrics, Bookmarks & Citation Graph ==================== */
+
+export interface JournalMetrics {
+  journal: string;
+  issn?: string;
+  impactFactor?: number;
+  ifSource: 'curated_jcr' | 'openalex_2yr' | 'easyscholar';
+  jcrQuartile?: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  casQuartile?: string;
+  hIndex?: number;
+  citedByCount?: number;
+  oaPdfUrl?: string;
+  resolvedDoi?: string;
+  updatedAt: number;
+}
+
+export interface BookmarkFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface BookmarkedPaper {
+  cacheKey: string;
+  title: string;
+  url: string;
+  doi: string;
+  journal: string;
+  publishedDate?: string;
+  folderId: string;
+  impactFactor?: number;
+  jcrQuartile?: string;
+  casQuartile?: string;
+  citedByCount?: number;
+  oaPdfUrl?: string;
+  addedAt: number;
+  updatedAt: number;
+}
+
+export interface BookmarkStore {
+  folders: BookmarkFolder[];
+  papers: BookmarkedPaper[];
+}
+
+export interface CitationGraphNode {
+  id: string;
+  title: string;
+  authors?: string;
+  journal?: string;
+  year?: string;
+  doi?: string;
+  pmid?: string;
+  url: string;
+  citedByCount: number;
+  role: 'center' | 'reference' | 'citation';
+}
+
+export interface CitationGraphEdge {
+  source: string;
+  target: string;
+}
+
+export interface CitationGraphData {
+  centerId: string;
+  nodes: CitationGraphNode[];
+  edges: CitationGraphEdge[];
+  totalReferences: number;
+  totalCitations: number;
+  sourcesUsed: string[];
+  fetchedAt: number;
 }

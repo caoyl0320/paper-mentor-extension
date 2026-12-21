@@ -1,4 +1,12 @@
-import { ExtractedPaper, PaperFigure, PaperParagraph } from '../types/paper';
+import {
+  AttachmentCategory,
+  DatabaseAccession,
+  ExtractedPaper,
+  PaperAttachment,
+  PaperFigure,
+  PaperParagraph,
+  PaperReference,
+} from '../types/paper';
 
 const IGNORED_SECTION_PATTERNS = [
   /^references?$/i,
@@ -306,7 +314,13 @@ function extractStructuredParagraphs(doc: Document, figures: PaperFigure[]): Pap
     ) {
       return;
     }
-    const text = cleanText(pEl.textContent);
+    let rawParaText = pEl.textContent || '';
+    if (pEl.querySelector('[data-paper-mentor-injected]')) {
+      const clone = pEl.cloneNode(true) as Element;
+      clone.querySelectorAll('[data-paper-mentor-injected]').forEach((el) => el.remove());
+      rawParaText = clone.textContent || '';
+    }
+    const text = cleanText(rawParaText);
     // Filter out short boilerplate lines or copyright notices
     if (text.length < 45) return;
     if (/^(©|Copyright\s|All rights reserved|Received\s+\d|Accepted\s+\d|Published\s+online)/i.test(text)) {
@@ -433,6 +447,299 @@ function extractStructuredParagraphs(doc: Document, figures: PaperFigure[]): Pap
   return paragraphs;
 }
 
+function detectFileType(url: string, textHint: string): PaperAttachment['fileType'] {
+  const target = (url.split('?')[0] + ' ' + textHint).toLowerCase();
+  if (/\.pdf(\b|$)|download\s+pdf/.test(target)) return 'pdf';
+  if (/\.xlsx?(\b|$)|download\s+xlsx?/.test(target)) return 'xlsx';
+  if (/\.(csv|tsv)(\b|$)/.test(target)) return 'csv';
+  if (/\.docx?(\b|$)/.test(target)) return 'docx';
+  if (/\.zip(\b|$)/.test(target)) return 'zip';
+  if (/\.(mp4|mov|avi|webm)(\b|$)|download\s+mp4/.test(target)) return 'video';
+  return 'external';
+}
+
+function classifyAttachmentCategory(
+  sectionName: string,
+  title: string,
+  url: string,
+  fileType: PaperAttachment['fileType']
+): AttachmentCategory {
+  const combined = `${sectionName} ${title} ${url}`.toLowerCase();
+  if (/peer[\s_-]?review|reviewer|decision[\s_-]?letter|author[\s_-]?response|transparent/.test(combined)) {
+    return 'peer_review';
+  }
+  if (/reporting[\s_-]?summary|mdar|checklist/.test(combined)) {
+    return 'reporting_summary';
+  }
+  if (
+    /source[\s_-]?data|raw[\s_-]?data/.test(combined) ||
+    fileType === 'xlsx' ||
+    fileType === 'csv'
+  ) {
+    return 'source_data';
+  }
+  if (fileType === 'video' || /\bmovie\b|\bvideo\b/.test(combined)) {
+    return 'media';
+  }
+  if (/(github\.com|gitlab\.com|zenodo\.org|figshare\.com|dryad)/.test(url.toLowerCase())) {
+    return 'code_data_repo';
+  }
+  return 'supplementary';
+}
+
+function cleanAttachmentTitle(raw: string, fallback: string): string {
+  let t = cleanText(raw)
+    .replace(/\(\s*(?:download|view)\s+(?:pdf|xlsx?|csv|mp4|zip|docx?|file)[^)]*\)/gi, '')
+    .replace(/\s*\b(?:download|open)\s+(?:pdf|xlsx?|csv|mp4|zip)\b\s*$/i, '')
+    .trim();
+  if (!t || /^(download|pdf|file|link|here|click here)$/i.test(t)) {
+    t = cleanText(fallback) || t || 'Supplementary File';
+  }
+  return t.slice(0, 140);
+}
+
+function isMainArticlePdfLink(href: string, pageUrl: string): boolean {
+  const cleanHref = href.split('?')[0].split('#')[0].replace(/\/+$/, '');
+  const cleanPage = pageUrl.split('?')[0].split('#')[0].replace(/\/+$/, '');
+  if (!cleanHref.toLowerCase().endsWith('.pdf')) return false;
+  if (cleanHref === `${cleanPage}.pdf` || cleanHref.includes(`${cleanPage}.pdf`)) return true;
+  if (/\/articles\/[^/]+\.pdf$/i.test(cleanHref) && !/MOESM|supp/i.test(cleanHref)) return true;
+  if (/\/doi\/pdf\//i.test(cleanHref) && !/suppl/i.test(cleanHref)) return true;
+  return false;
+}
+
+function extractSectionTextByTitle(doc: Document, titleRegex: RegExp): string {
+  const parts: string[] = [];
+  const sections = Array.from(doc.querySelectorAll('section[data-title], article section, main section'));
+  for (const sec of sections) {
+    const dt = cleanText(sec.getAttribute('data-title'));
+    const h = cleanText(sec.querySelector(':scope > h2, :scope > h3, .c-article-section__title')?.textContent);
+    const label = dt || h;
+    if (label && titleRegex.test(label)) {
+      const ps = Array.from(sec.querySelectorAll('p'))
+        .map((p) => cleanText(p.textContent))
+        .filter((t) => t.length > 5);
+      if (ps.length > 0) {
+        parts.push(ps.join('\n'));
+      }
+    }
+  }
+  return Array.from(new Set(parts)).join('\n\n');
+}
+
+function extractAccessions(
+  doc: Document,
+  dataText: string,
+  codeText: string,
+  pageUrl: string
+): DatabaseAccession[] {
+  const map = new Map<string, DatabaseAccession>();
+  const addAcc = (database: string, accession: string, url: string, context?: string) => {
+    const key = `${database}:${accession.toUpperCase()}`;
+    if (!map.has(key)) {
+      map.set(key, { database, accession, url, context });
+    }
+  };
+
+  const combinedText = `${dataText}\n${codeText}`;
+  let m: RegExpExecArray | null;
+
+  // EMPIAR
+  const empiarRe = /\b(EMPIAR-\d{4,})\b/gi;
+  while ((m = empiarRe.exec(combinedText)) !== null) {
+    const id = m[1].toUpperCase();
+    addAcc('EMPIAR', id, `https://www.ebi.ac.uk/empiar/${id}/`);
+  }
+
+  // EMDB
+  const emdbRe = /\b(EMD-\d{4,})\b/gi;
+  while ((m = emdbRe.exec(combinedText)) !== null) {
+    const id = m[1].toUpperCase();
+    addAcc('EMDB', id, `https://www.ebi.ac.uk/emdb/${id}`);
+  }
+
+  // PDB explicit mentions ("PDB: 9mi8", "PDB ID 4DQY")
+  const pdbTextRe = /\bPDB(?:\s+IDs?|\s+codes?|\s*[:#])?\s*([1-9][A-Za-z0-9]{3})\b/gi;
+  while ((m = pdbTextRe.exec(combinedText)) !== null) {
+    const id = m[1].toUpperCase();
+    addAcc('PDB', id, `https://www.rcsb.org/structure/${id}`);
+  }
+
+  // PDB doi links (doi.org/10.2210/pdb4DQY/pdb)
+  const anchors = Array.from(doc.querySelectorAll('a[href]'));
+  for (const a of anchors) {
+    const href = toAbsoluteUrl(a.getAttribute('href'), pageUrl);
+    if (!href) continue;
+
+    const pdbLink = href.match(/doi\.org\/10\.2210\/pdb([A-Za-z0-9]{4})\/pdb/i) || href.match(/rcsb\.org\/structure\/([A-Za-z0-9]{4})/i);
+    if (pdbLink) {
+      const id = pdbLink[1].toUpperCase();
+      addAcc('PDB', id, `https://www.rcsb.org/structure/${id}`, cleanText(a.textContent));
+      continue;
+    }
+
+    if (/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(href) && !/nature|springer|elsevier|wiley/i.test(href)) {
+      const repoMatch = href.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+      if (repoMatch) {
+        addAcc('GitHub', repoMatch[1].replace(/\.git$/, ''), href);
+      }
+      continue;
+    }
+
+    if (/zenodo\.org\/records?\/\d+/i.test(href)) {
+      const zMatch = href.match(/records?\/(\d+)/i);
+      if (zMatch) addAcc('Zenodo', `zenodo.${zMatch[1]}`, href);
+    }
+  }
+
+  // GEO, BioProject, ProteomeXchange
+  const geoRe = /\b(GSE\d{4,}|GSM\d{4,})\b/g;
+  while ((m = geoRe.exec(combinedText)) !== null) {
+    addAcc('NCBI GEO', m[1], `https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${m[1]}`);
+  }
+
+  const bpRe = /\b(PRJNA\d+|PRJEB\d+|PRJDB\d+)\b/g;
+  while ((m = bpRe.exec(combinedText)) !== null) {
+    addAcc('BioProject', m[1], `https://www.ncbi.nlm.nih.gov/bioproject/${m[1]}`);
+  }
+
+  const pxRe = /\b(PXD\d{5,})\b/g;
+  while ((m = pxRe.exec(combinedText)) !== null) {
+    addAcc('ProteomeXchange', m[1], `https://proteomecentral.proteomexchange.org/cgi/GetDataset?ID=${m[1]}`);
+  }
+
+  return Array.from(map.values());
+}
+
+export function extractAttachmentsAndDataSections(doc: Document, pageUrl: string): {
+  attachments: PaperAttachment[];
+  accessions: DatabaseAccession[];
+  dataAvailabilityText: string;
+  codeAvailabilityText: string;
+  peerReviewHtmlText: string;
+} {
+  const dataAvailabilityText = extractSectionTextByTitle(
+    doc,
+    /^(data\s+availability|data\s+and\s+code\s+availability|availability\s+of\s+data)/i
+  );
+  const codeAvailabilityText = extractSectionTextByTitle(doc, /^code\s+availability/i);
+  const peerReviewHtmlText = extractSectionTextByTitle(
+    doc,
+    /^(peer\s+review(\s+information)?|decision\s+letter|author\s+response)/i
+  );
+
+  const seenUrls = new Set<string>();
+  const attachments: PaperAttachment[] = [];
+
+  const registerAnchor = (a: Element, sectionLabel: string) => {
+    const rawHref = a.getAttribute('href');
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:')) return;
+    const absUrl = toAbsoluteUrl(rawHref, pageUrl);
+    if (!absUrl || seenUrls.has(absUrl)) return;
+    // Skip in-page anchor links like /articles/...#MOESM1 that just jump down the same page
+    if (absUrl.split('#')[0].split('?')[0] === pageUrl.split('#')[0].split('?')[0]) return;
+    if (isMainArticlePdfLink(absUrl, pageUrl)) return;
+
+    const linkText = cleanText(a.textContent);
+    const trackLabel = cleanText(a.getAttribute('data-track-label'));
+    const fileType = detectFileType(absUrl, `${linkText} ${trackLabel}`);
+
+    const looksLikeAttachmentUrl =
+      /(MOESM\d+|\/esm\/|mmc\d+\.|suppl|peer[-_ ]?review|source[-_ ]?data|reporting[-_ ]?summary|static-content\.springer)/i.test(
+        absUrl
+      ) ||
+      ['pdf', 'xlsx', 'csv', 'docx', 'zip', 'video'].includes(fileType);
+
+    if (!looksLikeAttachmentUrl && !/(github\.com|zenodo\.org|figshare\.com)/i.test(absUrl)) {
+      return;
+    }
+    if (fileType === 'external' && !/(MOESM|suppl|peer[-_ ]?review|source[-_ ]?data|zenodo|figshare|github)/i.test(absUrl)) {
+      return;
+    }
+
+    seenUrls.add(absUrl);
+
+    const parentItem = a.closest('[data-test="supp-item"], .c-article-supplementary__item, li, tr, div');
+    const fallbackHeading =
+      cleanText(parentItem?.querySelector('h3, h4, .caption, strong')?.textContent) ||
+      trackLabel ||
+      sectionLabel;
+
+    const title = cleanAttachmentTitle(linkText, fallbackHeading);
+    const category = classifyAttachmentCategory(sectionLabel, title, absUrl, fileType);
+    const parseSupported = fileType === 'pdf' || fileType === 'xlsx' || fileType === 'csv';
+
+    attachments.push({
+      id: `att-${attachments.length + 1}`,
+      category,
+      title,
+      url: absUrl,
+      fileType,
+      description: sectionLabel || undefined,
+      parseSupported,
+    });
+  };
+
+  // Pass 1: Explicit supplementary / source data / peer review sections
+  const explicitContainers = Array.from(
+    doc.querySelectorAll(
+      'section[data-title*="Supplementary" i], section[data-title*="Source data" i], section[data-title*="Peer review" i], [data-test="supplementary-info"], .c-article-supplementary__item, .Appendices, .supplementary-material, .supporting-information, #supplementary-materials, #peer-review-section'
+    )
+  );
+  for (const container of explicitContainers) {
+    const secEl = container.closest('section[data-title]');
+    const sectionLabel =
+      cleanText(secEl?.getAttribute('data-title')) ||
+      cleanText(container.querySelector('h2, h3')?.textContent) ||
+      'Supplementary';
+    const links = Array.from(container.querySelectorAll('a[href]'));
+    for (const a of links) {
+      registerAnchor(a, sectionLabel);
+    }
+  }
+
+  // Pass 2: Full article scan for MOESM / mmc / xlsx / peer-review / supplementary links missed by containers
+  const articleLinks = Array.from(doc.querySelectorAll('article a[href], main a[href]'));
+  for (const a of articleLinks) {
+    const href = a.getAttribute('href') || '';
+    if (
+      /(MOESM\d+|\/esm\/|mmc\d+\.|peer[-_ ]?review|source[-_ ]?data|\.(xlsx?|csv|tsv|mp4|mov|zip)(\?|$))/i.test(
+        href
+      ) ||
+      a.hasAttribute('data-supp-info-link') ||
+      a.getAttribute('data-test') === 'supp-info-link'
+    ) {
+      const secEl = a.closest('section');
+      const secLabel =
+        cleanText(secEl?.getAttribute('data-title')) ||
+        cleanText(secEl?.querySelector('h2, h3')?.textContent) ||
+        'Article Resource';
+      registerAnchor(a, secLabel);
+    }
+  }
+
+  // Sort by科研高价值优先: Peer Review -> Source Data -> Reporting Summary -> Supplementary -> Media -> Code/Repo
+  const priorityOrder: Record<AttachmentCategory, number> = {
+    peer_review: 1,
+    source_data: 2,
+    reporting_summary: 3,
+    supplementary: 4,
+    media: 5,
+    code_data_repo: 6,
+  };
+  attachments.sort((a, b) => priorityOrder[a.category] - priorityOrder[b.category]);
+
+  const accessions = extractAccessions(doc, dataAvailabilityText, codeAvailabilityText, pageUrl);
+
+  return {
+    attachments,
+    accessions,
+    dataAvailabilityText,
+    codeAvailabilityText,
+    peerReviewHtmlText,
+  };
+}
+
 export function extractPaperFromDocument(doc: Document, pageUrl: string): ExtractedPaper {
   let hostname = '';
   try {
@@ -472,6 +779,7 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
   const authors = extractAuthors(doc);
   const figures = extractFigures(doc, pageUrl);
   const paragraphs = extractStructuredParagraphs(doc, figures);
+  const extra = extractAttachmentsAndDataSections(doc, pageUrl);
 
   const abstractParas = paragraphs.filter((p) => p.sectionCategory === 'abstract');
   const abstractText =
@@ -481,6 +789,8 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
 
   const normalizedUrl = pageUrl.split('#')[0].split('?')[0];
   const cacheKey = rawDoi ? `doi:${rawDoi.toLowerCase()}` : `url:${normalizedUrl}`;
+
+  const references = extractReferencesFromDocument(doc, pageUrl, paragraphs);
 
   return {
     cacheKey,
@@ -495,6 +805,340 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
     abstractText,
     paragraphs,
     figures,
+    attachments: extra.attachments,
+    accessions: extra.accessions,
+    dataAvailabilityText: extra.dataAvailabilityText,
+    codeAvailabilityText: extra.codeAvailabilityText,
+    peerReviewHtmlText: extra.peerReviewHtmlText,
+    references,
     extractedAt: Date.now(),
   };
+}
+
+function cleanRefNoise(raw: string): string {
+  return raw
+    .replace(/\b(Article|CAS|PubMed|PubMed Central|Google Scholar|ADS|CrossRef|Web of Science)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectIntroCitedIndices(
+  doc: Document,
+  paragraphs?: PaperParagraph[],
+): { citedHashes: Set<string>; citedNums: Set<number> } {
+  const citedHashes = new Set<string>();
+  const citedNums = new Set<number>();
+
+  // 1) Collect hash links from Introduction / pre-Results sections in DOM
+  const introContainers: Element[] = [];
+  const sections = Array.from(doc.querySelectorAll('section, div[id*="sec" i], div.section'));
+  for (const sec of sections) {
+    const label = cleanText(
+      sec.getAttribute('data-title') ||
+        sec.querySelector('h1, h2, h3')?.textContent ||
+        '',
+    ).toLowerCase();
+    if (/^(results?|methods?|materials and methods?|experimental|discussion|acknowledg|references?|data availability)/i.test(label)) {
+      if (introContainers.length > 0) break;
+      continue;
+    }
+    if (/(intro|introduction|background|main|overview)/i.test(label)) {
+      introContainers.push(sec);
+    }
+  }
+
+  const scanRootElements: Element[] =
+    introContainers.length > 0
+      ? introContainers
+      : Array.from(doc.querySelectorAll('article p, main p, .c-article-body p')).slice(0, 12);
+
+  for (const el of scanRootElements) {
+    const links = Array.from(el.querySelectorAll('a[href*="#"]'));
+    for (const a of links) {
+      const href = a.getAttribute('href') || '';
+      const hashIdx = href.indexOf('#');
+      if (hashIdx >= 0) {
+        const frag = href.slice(hashIdx + 1).trim();
+        if (/^(ref|cr|bib|b|cit|r)\w*/i.test(frag) || /\d+$/.test(frag)) {
+          citedHashes.add(frag.toLowerCase());
+          const mNum = frag.match(/(\d+)$/);
+          if (mNum) {
+            const n = Number(mNum[1]);
+            if (n >= 1 && n <= 200) citedNums.add(n);
+          }
+        }
+      }
+      const anchorText = cleanText(a.textContent || '');
+      const rangeMatch = anchorText.match(/^(\d{1,3})\s*[–-]\s*(\d{1,3})$/);
+      if (rangeMatch) {
+        const start = Number(rangeMatch[1]);
+        const end = Number(rangeMatch[2]);
+        if (end >= start && end - start <= 15) {
+          for (let k = start; k <= end; k++) citedNums.add(k);
+        }
+      } else if (/^\d{1,3}$/.test(anchorText)) {
+        const n = Number(anchorText);
+        if (n >= 1 && n <= 200) citedNums.add(n);
+      }
+    }
+
+    const sups = Array.from(el.querySelectorAll('sup'));
+    for (const sup of sups) {
+      const txt = cleanText(sup.textContent || '');
+      for (const part of txt.split(/[,;]/)) {
+        const r = part.trim().match(/^(\d{1,3})\s*[–-]\s*(\d{1,3})$/);
+        if (r) {
+          const s = Number(r[1]);
+          const e = Number(r[2]);
+          if (e >= s && e - s <= 15) {
+            for (let k = s; k <= e; k++) citedNums.add(k);
+          }
+        } else if (/^\d{1,3}$/.test(part.trim())) {
+          const n = Number(part.trim());
+          if (n >= 1 && n <= 200) citedNums.add(n);
+        }
+      }
+    }
+  }
+
+  // 2) Also scan Intro paragraphs' plain text for bracketed / superscript-style citations
+  if (paragraphs && paragraphs.length > 0) {
+    const firstResultsIdx = paragraphs.findIndex((p) =>
+      /\b(results?|methods?|discussion)\b/i.test(p.sectionTitle),
+    );
+    const introSlice =
+      firstResultsIdx > 0
+        ? paragraphs.slice(0, firstResultsIdx)
+        : paragraphs.slice(0, Math.min(8, paragraphs.length));
+
+    for (const p of introSlice) {
+      if (/\b(methods?|acknowledg|references?|data availability)\b/i.test(p.sectionTitle)) continue;
+      // Match [1], [1, 2], [1-3], or Nature-style end-of-sentence numbers like ".1,2" or "al.1–3"
+      const bracketMatches = p.text.matchAll(/\[(\d{1,3}(?:\s*[,\-–]\s*\d{1,3})*)\]/g);
+      for (const m of bracketMatches) {
+        for (const token of m[1].split(',')) {
+          const r = token.trim().match(/^(\d{1,3})\s*[–-]\s*(\d{1,3})$/);
+          if (r) {
+            const s = Number(r[1]);
+            const e = Number(r[2]);
+            if (e >= s && e - s <= 15) {
+              for (let k = s; k <= e; k++) citedNums.add(k);
+            }
+          } else if (/^\d{1,3}$/.test(token.trim())) {
+            const n = Number(token.trim());
+            if (n >= 1 && n <= 200) citedNums.add(n);
+          }
+        }
+      }
+    }
+  }
+
+  return { citedHashes, citedNums };
+}
+
+function parseReferenceMetadata(
+  li: Element,
+  index: number,
+  pageUrl: string,
+): Omit<PaperReference, 'citedInIntro'> | null {
+  const refId =
+    li.id ||
+    li.querySelector('[id^="ref" i], [id^="CR" i], [id^="bib" i]')?.getAttribute('id') ||
+    `ref-${index}`;
+
+  const textNode =
+    li.querySelector(
+      '.c-article-references__text, .ref-content, .reference-text, .citation, p',
+    ) || li;
+  const rawWithLinks = cleanText(textNode.textContent || li.textContent || '');
+  const rawText = cleanRefNoise(rawWithLinks)
+    .replace(/^(?:\[\d+\]|\d+\.)\s*/, '')
+    .trim();
+
+  if (rawText.length < 18) return null;
+
+  // Links for DOI / PMID / URL
+  let doi = '';
+  let pmid = '';
+  let url = '';
+  const anchors = Array.from(li.querySelectorAll('a[href]'));
+  for (const a of anchors) {
+    const href = toAbsoluteUrl(a.getAttribute('href'), pageUrl);
+    if (!href || href.startsWith('javascript:')) continue;
+    const doiMatch = href.match(/doi\.org\/(10\.\d{4,9}\/[^\s?#]+)/i);
+    if (doiMatch && !doi) {
+      doi = decodeURIComponent(doiMatch[1]).replace(/[.,;)]+$/, '');
+    }
+    const pmidMatch = href.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d{6,9})/i);
+    if (pmidMatch && !pmid) {
+      pmid = pmidMatch[1];
+    }
+    if (!url && /^https?:\/\//i.test(href) && !/scholar\.google/i.test(href)) {
+      url = href;
+    }
+  }
+
+  if (!doi) {
+    const textDoi = rawText.match(/\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/);
+    if (textDoi) doi = textDoi[1].replace(/[.,;)]+$/, '');
+  }
+  if (!pmid) {
+    const textPmid = rawText.match(/\bPMID[:\s]*(\d{6,9})\b/i);
+    if (textPmid) pmid = textPmid[1];
+  }
+  if (!url && doi) {
+    url = `https://doi.org/${doi}`;
+  } else if (!url && pmid) {
+    url = `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`;
+  }
+
+  // Year (prefer parenthesized year like (2022))
+  const parenYear = rawText.match(/\((19\d{2}|20\d{2})[a-z]?\)/);
+  const anyYear = rawText.match(/\b(19\d{2}|20\d{2})\b/);
+  const year = (parenYear?.[1] || anyYear?.[1] || '').trim() || undefined;
+
+  // Journal from italic tag or span
+  const italicEl = li.querySelector(
+    'i, em, .journal, .source, span[data-test="journal-title"]',
+  );
+  let journal = cleanText(italicEl?.textContent || '')
+    .replace(/[.,;:\d\s]+$/, '')
+    .trim();
+  if (journal.length > 80 || journal.length < 2) journal = '';
+
+  // First author
+  const firstComma = rawText.indexOf(',');
+  const beforeEtAl = rawText.split(/\s+et\s+al\.?/i)[0];
+  let firstAuthor = '';
+  if (firstComma > 1 && firstComma < 32) {
+    firstAuthor = rawText.slice(0, firstComma).trim();
+  } else if (beforeEtAl && beforeEtAl.length < 40) {
+    firstAuthor = beforeEtAl.trim();
+  }
+
+  // Title heuristic
+  let title = '';
+  const explicitTitle = li.querySelector('.article-title, .ref-title, cite.title');
+  if (explicitTitle) {
+    title = cleanText(explicitTitle.textContent || '').replace(/\.$/, '');
+  }
+
+  if (!title) {
+    // Handle APA/Cell style: Authors (2021). Title. Journal...
+    const afterParenYear = rawText.match(/\(\d{4}[a-z]?\)\.\s+([^.?!]{15,240})[.?!]/);
+    if (afterParenYear) {
+      title = afterParenYear[1].trim();
+    }
+  }
+
+  if (!title && journal) {
+    const jIdx = rawText.indexOf(journal);
+    if (jIdx > 20) {
+      const beforeJournal = rawText.slice(0, jIdx).replace(/[.,;\s]+$/, '');
+      // Remove author prefix before "et al." or first long period boundary after initials
+      const etAlIdx = beforeJournal.search(/\bet\s+al\.\s+/i);
+      if (etAlIdx >= 0) {
+        const afterEtAl = beforeJournal.slice(etAlIdx).replace(/^et\s+al\.\s*/i, '').trim();
+        if (afterEtAl.length >= 12) title = afterEtAl.replace(/\.$/, '').trim();
+      } else {
+        // Split by ". " where left part isn't single uppercase initials like "J."
+        const segments = beforeJournal.split(/\.\s+(?=[A-Z0-9"“‘(])/).filter((s) => s.trim().length > 12);
+        if (segments.length >= 2) {
+          title = segments[segments.length - 1].trim();
+        }
+      }
+    }
+  }
+
+  if (!title) {
+    const etAlMatch = rawText.match(/\bet\s+al\.\s+([^.?!]{18,240}?)(?:\.|\s{2,}|$)/i);
+    if (etAlMatch) {
+      title = etAlMatch[1].trim();
+    } else {
+      const sentences = rawText
+        .split(/\.\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 18 && s.length <= 240 && !/^[A-Z][a-z]+,\s+[A-Z]\.?$/.test(s));
+      title = (sentences[1] || sentences[0] || rawText.slice(0, 140)).trim();
+    }
+  }
+
+  title = title.replace(/^["“]+|["”.,;]+$/g, '').trim();
+  if (!title) title = rawText.slice(0, 120);
+
+  return {
+    index,
+    refId,
+    rawText: rawText.slice(0, 500),
+    title,
+    firstAuthor: firstAuthor || undefined,
+    journal: journal || undefined,
+    year,
+    doi: doi || undefined,
+    pmid: pmid || undefined,
+    url: url || undefined,
+  };
+}
+
+export function extractReferencesFromDocument(
+  doc: Document,
+  pageUrl: string,
+  paragraphs?: PaperParagraph[],
+): PaperReference[] {
+  const selectors = [
+    'section[data-title="References"] ol.c-article-references > li',
+    'section[aria-labelledby="Bib1"] ol.c-article-references > li',
+    'ol.c-article-references > li',
+    '#references .ref-list > li',
+    '#references ol > li',
+    'section.ref-list li.ref-cit, section.ref-list li',
+    'ol.references > li',
+    'ul.references > li',
+    '#bibliography li',
+    'ol.ltx_biblist > li.ltx_bibitem',
+    '.reference-list li',
+    'li[id^="ref-CR" i]',
+    'li[id^="bib" i]',
+  ];
+
+  let refItems: Element[] = [];
+  for (const sel of selectors) {
+    const found = Array.from(doc.querySelectorAll(sel));
+    if (found.length >= 2) {
+      refItems = found;
+      break;
+    }
+  }
+
+  if (refItems.length === 0) return [];
+
+  const { citedHashes, citedNums } = collectIntroCitedIndices(doc, paragraphs);
+  const results: PaperReference[] = [];
+  const seenText = new Set<string>();
+
+  for (let i = 0; i < refItems.length && results.length < 80; i++) {
+    const li = refItems[i];
+    const index = i + 1;
+    const parsed = parseReferenceMetadata(li, index, pageUrl);
+    if (!parsed) continue;
+    const dedupKey = parsed.rawText.slice(0, 80).toLowerCase();
+    if (seenText.has(dedupKey)) continue;
+    seenText.add(dedupKey);
+
+    const pId = parsed.refId.toLowerCase();
+    const innerRefElId = (
+      li.querySelector('[id]')?.getAttribute('id') || ''
+    ).toLowerCase();
+    const citedInIntro =
+      citedHashes.has(pId) ||
+      (innerRefElId ? citedHashes.has(innerRefElId) : false) ||
+      citedNums.has(index);
+
+    results.push({
+      ...parsed,
+      citedInIntro,
+    });
+  }
+
+  return results;
 }
