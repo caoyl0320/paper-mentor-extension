@@ -938,14 +938,36 @@ try {
   }
   console.log('Abbreviation lookup test passed: PARP1 =', exp);
 
-  // 3. Methods breakdown JSON parser & BOM CSV export
-  const { parseMethodsBreakdownResponse, exportReagentsToCsv } = await import(
-    pathToFileURL(tmpMethodsPath).href
-  );
-  const parsedMethods = parseMethodsBreakdownResponse(`\`\`\`json
+  // 3. Methods breakdown JSON parser, data availability hyperlinks, reagent product URLs & BOM CSV export
+  const {
+    buildAccessionUrl,
+    buildReagentProductUrl,
+    parseMethodsBreakdownResponse,
+    exportReagentsToCsv,
+  } = await import(pathToFileURL(tmpMethodsPath).href);
+
+  if (buildAccessionUrl('PDB', '9MI8') !== 'https://www.rcsb.org/structure/9MI8') {
+    throw new Error('PDB accession URL mismatch');
+  }
+  if (buildAccessionUrl('EMDB', 'EMD-48285') !== 'https://www.ebi.ac.uk/emdb/EMD-48285') {
+    throw new Error('EMDB accession URL mismatch');
+  }
+  const abcamUrl = buildReagentProductUrl('Anti-PARP1', 'Abcam ab191217');
+  const addgeneUrl = buildReagentProductUrl('pET28a-PARP1', 'Addgene #12345');
+  const inHouseUrl = buildReagentProductUrl('HPF1', '实验室重组纯化');
+  if (!abcamUrl?.includes('abcam.com') || addgeneUrl !== 'https://www.addgene.org/12345/' || inHouseUrl !== null) {
+    throw new Error(`Unexpected reagent URLs: abcam=${abcamUrl}, addgene=${addgeneUrl}, inHouse=${inHouseUrl}`);
+  }
+
+  const parsedMethods = parseMethodsBreakdownResponse(
+    `\`\`\`json
   {
     "summary": "采用冷冻电镜与体外活性实验解析复合物。",
+    "dataAvailability": [
+      { "database": "EMDB", "accession": "EMD-48285", "description": "PARP1 NTD/DNA 电镜密度图", "url": "" }
+    ],
     "reagents": [
+      { "category": "抗体", "name": "Anti-PARP1", "sourceOrCatalog": "Abcam ab191217", "usage": "WB 1:1000" },
       { "category": "蛋白/酶", "name": "PARP1 WT", "sourceOrCatalog": "重组纯化", "usage": "100 nM" }
     ],
     "instrumentsAndSoftware": [
@@ -955,12 +977,21 @@ try {
       { "moduleName": "复合物组装", "steps": ["冰上孵育 30 min"], "keyParameters": ["4 °C", "30 min"], "pitfalls": "避免反复冻融" }
     ]
   }
-  \`\`\``);
+  \`\`\``,
+    [{ database: 'PDB', accession: '9MI8', url: 'https://www.rcsb.org/structure/9MI8' }]
+  );
   const csv = exportReagentsToCsv(parsedMethods);
-  if (!csv.startsWith('\uFEFF') || !csv.includes('PARP1 WT') || parsedMethods.sopSteps.length !== 1) {
-    throw new Error('Methods breakdown parser or CSV export failed');
+  if (
+    !csv.startsWith('\uFEFF') ||
+    !csv.includes('PARP1 WT') ||
+    !csv.includes('abcam.com') ||
+    parsedMethods.sopSteps.length !== 1 ||
+    (parsedMethods.dataAvailability?.length || 0) !== 2 ||
+    !parsedMethods.dataAvailability?.some((d) => d.accession === '9MI8')
+  ) {
+    throw new Error('Methods breakdown parser, accession merge, reagent link, or CSV export failed');
   }
-  console.log('Methods breakdown & CSV export tests passed');
+  console.log('Methods breakdown, data availability links, reagent URLs & CSV export tests passed');
 
   // 4. Dynamic ordered figure sequence (main -> linked supp -> next main -> unlinked supp)
   const { buildOrderedFigureSequence, buildPptxBinary } = await import(pathToFileURL(tmpPpt5Path).href);

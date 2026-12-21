@@ -73,7 +73,9 @@ import {
 } from '../lib/metrics';
 import { computeNeuralGraphLayout, fetchCitationGraph } from '../lib/citationGraph';
 import {
+  buildAccessionUrl,
   buildMethodsBreakdownMessages,
+  buildReagentProductUrl,
   exportReagentsToCsv,
   exportReagentsToMarkdownTable,
   parseMethodsBreakdownResponse,
@@ -2514,18 +2516,102 @@ async function copyMarkdownNote() {
 
 /* ==================== SETTINGS MODAL ==================== */
 /* ==================== v0.5: METHODS BREAKDOWN (REAGENTS + INSTRUMENTS + SOP) ==================== */
+function buildDataAvailabilityCardHtml(): string {
+  const specData = currentCache?.methodsBreakdown?.dataAvailability || [];
+  const domAccessions = currentPaper?.accessions || [];
+
+  // Deduplicate merged list
+  const merged = new Map<string, { database: string; accession: string; description: string; url: string }>();
+  for (const d of specData) {
+    const key = d.accession.trim().toLowerCase();
+    if (!key) continue;
+    merged.set(key, {
+      database: d.database,
+      accession: d.accession,
+      description: d.description || 'Data availability 编号',
+      url: buildAccessionUrl(d.database, d.accession, d.url),
+    });
+  }
+  for (const fa of domAccessions) {
+    const key = fa.accession.trim().toLowerCase();
+    if (!key || merged.has(key)) continue;
+    merged.set(key, {
+      database: fa.database,
+      accession: fa.accession,
+      description: fa.context || '原文探测数据库编号',
+      url: buildAccessionUrl(fa.database, fa.accession, fa.url),
+    });
+  }
+
+  const items = Array.from(merged.values());
+  const daText = currentPaper?.dataAvailabilityText || '';
+  const caText = currentPaper?.codeAvailabilityText || '';
+  if (items.length === 0 && !daText && !caText) return '';
+
+  const chipsHtml =
+    items.length > 0
+      ? `<div class="chip-row" style="margin:6px 0;">${items
+          .map(
+            (it) =>
+              `<a class="methods-acc-chip" href="${escapeHtml(it.url)}" target="_blank" rel="noopener" title="新窗口打开 ${escapeHtml(it.database)} ${escapeHtml(it.accession)}">🧬 ${escapeHtml(it.database)}: <b>${escapeHtml(it.accession)}</b> ↗</a>`,
+          )
+          .join('')}</div>`
+      : '';
+
+  const tableHtml =
+    items.length > 0 && specData.length > 0
+      ? `
+        <div class="methods-table-wrap">
+          <table class="methods-table">
+            <thead><tr><th>数据库</th><th>编号（新窗口直达）</th><th>数据说明</th></tr></thead>
+            <tbody>
+              ${items
+                .map(
+                  (it) =>
+                    `<tr><td><span class="badge badge-slate">${escapeHtml(it.database)}</span></td><td><a class="methods-ext-link" href="${escapeHtml(it.url)}" target="_blank" rel="noopener">${escapeHtml(it.accession)} ↗</a></td><td>${escapeHtml(it.description)}</td></tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `
+      : '';
+
+  const rawDetailsHtml =
+    daText || caText
+      ? `<details class="fig-caption-details mt-6" style="padding:4px 0;background:transparent;">
+          <summary style="font-size:11px;cursor:pointer;color:#475569;">查看原文 Data / Code Availability 声明</summary>
+          <div class="fig-caption-body">
+            ${daText ? `<p class="md-p"><strong>Data Availability：</strong>${escapeHtml(daText)}</p>` : ''}
+            ${caText ? `<p class="md-p"><strong>Code Availability：</strong>${escapeHtml(caText)}</p>` : ''}
+          </div>
+        </details>`
+      : '';
+
+  return `
+    <div class="action-card">
+      <div class="section-subtitle">🧬 数据与代码可用性（共 ${items.length} 个直达编号）</div>
+      ${chipsHtml}
+      ${tableHtml}
+      ${rawDetailsHtml}
+    </div>
+  `;
+}
+
 function renderMethodsPane() {
   const outEl = document.getElementById('methods-output');
   const copyBtn = document.getElementById('btn-methods-copy-md');
   const csvBtn = document.getElementById('btn-methods-export-csv');
   if (!outEl || !copyBtn || !csvBtn) return;
 
+  const dataAvailHtml = buildDataAvailabilityCardHtml();
   const spec = currentCache?.methodsBreakdown;
   if (!spec) {
     copyBtn.classList.add('hidden');
     csvBtn.classList.add('hidden');
     outEl.innerHTML =
-      '<div class="empty-hint">点击上方「✨ 一键拆解实验方法」，自动从全文 Methods 与已解析附属材料中提取试剂清单表（支持导出 CSV）、仪器软件与分步可执行 SOP。</div>';
+      dataAvailHtml +
+      '<div class="empty-hint">点击上方「✨ 一键拆解实验方法」，自动从全文 Methods 与 Data availability 提取可跳转数据库编号、带产品链接的试剂清单表（支持导出 CSV）、仪器软件与分步可执行 SOP。</div>';
     return;
   }
 
@@ -2546,10 +2632,15 @@ function renderMethodsPane() {
               <thead><tr><th>类别</th><th>名称</th><th>来源/货号</th><th>用途与浓度</th></tr></thead>
               <tbody>
                 ${spec.reagents
-                  .map(
-                    (r) =>
-                      `<tr><td><span class="badge badge-slate">${escapeHtml(r.category)}</span></td><td><b>${escapeHtml(r.name)}</b></td><td>${escapeHtml(r.sourceOrCatalog || '-')}</td><td>${escapeHtml(r.usage)}</td></tr>`,
-                  )
+                  .map((r) => {
+                    const pUrl = r.productUrl || buildReagentProductUrl(r.name, r.sourceOrCatalog);
+                    const srcLabel = r.sourceOrCatalog || '-';
+                    const srcCell =
+                      pUrl && r.sourceOrCatalog
+                        ? `<a class="methods-ext-link" href="${escapeHtml(pUrl)}" target="_blank" rel="noopener" title="新窗口打开产品官网或检索页">${escapeHtml(srcLabel)} ↗</a>`
+                        : escapeHtml(srcLabel);
+                    return `<tr><td><span class="badge badge-slate">${escapeHtml(r.category)}</span></td><td><b>${escapeHtml(r.name)}</b></td><td>${srcCell}</td><td>${escapeHtml(r.usage)}</td></tr>`;
+                  })
                   .join('')}
               </tbody>
             </table>
@@ -2600,7 +2691,7 @@ function renderMethodsPane() {
           .join('')
       : '';
 
-  outEl.innerHTML = summaryHtml + reagentsHtml + instHtml + sopHtml;
+  outEl.innerHTML = summaryHtml + dataAvailHtml + reagentsHtml + instHtml + sopHtml;
 }
 
 async function runMethodsBreakdown() {
@@ -2609,7 +2700,7 @@ async function runMethodsBreakdown() {
   if (isGenerating) return;
 
   activeAbortController = new AbortController();
-  setGeneratingState(true, '正在拆解 Methods 试剂清单、仪器软件与可执行 SOP...');
+  setGeneratingState(true, '正在拆解 Methods、数据可用性编号链接、试剂清单与可执行 SOP...');
   try {
     const digest = buildSupplementalContextDigest(currentPaper, currentCache, currentPaper.title);
     const raw = await streamLlmCompletion({
@@ -2619,11 +2710,13 @@ async function runMethodsBreakdown() {
       jsonMode: true,
       signal: activeAbortController.signal,
     });
-    const parsed = parseMethodsBreakdownResponse(raw);
+    const parsed = parseMethodsBreakdownResponse(raw, currentPaper.accessions || []);
     currentCache.methodsBreakdown = parsed;
     await savePaperCache(currentCache);
     renderMethodsPane();
-    showBanner(`✅ 方法拆解完成：提取 ${parsed.reagents.length} 项试剂、${parsed.sopSteps.length} 个 SOP 模块！`);
+    showBanner(
+      `✅ 方法拆解完成：${parsed.dataAvailability?.length || 0} 个直达数据编号、${parsed.reagents.length} 项试剂、${parsed.sopSteps.length} 个 SOP 模块！`,
+    );
   } catch (err) {
     if ((err as Error).name !== 'AbortError') {
       showBanner(`❌ 方法拆解失败：${(err as Error).message || err}`, { error: true });

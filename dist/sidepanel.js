@@ -64784,6 +64784,122 @@ function computeNeuralGraphLayout(graph, width = 760, height = 460) {
 }
 
 // src/lib/methods.ts
+function buildAccessionUrl(database, accession, existingUrl) {
+  if (existingUrl && /^https?:\/\//i.test(existingUrl.trim())) {
+    return existingUrl.trim();
+  }
+  const db = (database || "").trim().toUpperCase();
+  const acc = (accession || "").trim();
+  if (!acc) return "";
+  const enc = encodeURIComponent(acc);
+  if (db.includes("PDB") || /^[1-9][A-Za-z0-9]{3}$/.test(acc)) {
+    return `https://www.rcsb.org/structure/${acc.toUpperCase()}`;
+  }
+  if (db.includes("EMDB") || /^EMD-\d+$/i.test(acc)) {
+    const id = /^EMD-/i.test(acc) ? acc.toUpperCase() : `EMD-${acc}`;
+    return `https://www.ebi.ac.uk/emdb/${id}`;
+  }
+  if (db.includes("EMPIAR") || /^EMPIAR-\d+$/i.test(acc)) {
+    const id = /^EMPIAR-/i.test(acc) ? acc.toUpperCase() : `EMPIAR-${acc}`;
+    return `https://www.ebi.ac.uk/empiar/${id}/`;
+  }
+  if (db.includes("GEO") || /^GS[EM]\d+$/i.test(acc)) {
+    return `https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${enc}`;
+  }
+  if (db.includes("SRA") || db.includes("BIOPROJECT") || /^PRJ[DEN][A-Z]\d+$/i.test(acc)) {
+    return `https://www.ncbi.nlm.nih.gov/bioproject/${enc}`;
+  }
+  if (db.includes("PRIDE") || /^PXD\d+$/i.test(acc)) {
+    return `https://www.ebi.ac.uk/pride/archive/projects/${enc}`;
+  }
+  if (db.includes("UNIPROT")) {
+    return `https://www.uniprot.org/uniprotkb/${enc}`;
+  }
+  if (db.includes("SIMPLE") && db.includes("SCATTER")) {
+    return `https://simplescattering.com/dataset/${enc}`;
+  }
+  if (db.includes("ADDGENE")) {
+    const num = acc.match(/\d{4,7}/)?.[0];
+    if (num) return `https://www.addgene.org/${num}/`;
+  }
+  if (db.includes("GENBANK") || db.includes("ENA")) {
+    return `https://www.ncbi.nlm.nih.gov/nuccore/${enc}`;
+  }
+  if (db.includes("ZENODO")) {
+    const num = acc.match(/\d+/)?.[0];
+    if (num) return `https://zenodo.org/records/${num}`;
+  }
+  if (db.includes("GITHUB")) {
+    return `https://github.com/${acc.replace(/^github:/i, "").trim()}`;
+  }
+  return `https://www.ncbi.nlm.nih.gov/search/all/?term=${encodeURIComponent(`${database} ${acc}`.trim())}`;
+}
+function buildReagentProductUrl(name, sourceOrCatalog) {
+  const src = String(sourceOrCatalog || "").trim();
+  if (!src || src === "-" || src === "—" || src === "无") return null;
+  const isPureInHouse = /(?:自制|自备|实验室|重组纯化|本研究|in-house|homemade|home-made|gift\s+from|this\s+study|kind\s+gift)/i.test(
+    src
+  );
+  const addgeneId = src.match(/addgene\s*(?:#|no\.?|cat\.?\s*#?)?\s*(\d{4,7})/i)?.[1];
+  if (addgeneId) return `https://www.addgene.org/${addgeneId}/`;
+  const abcamId = src.match(/\b(ab\d{4,7})\b/i)?.[1];
+  if (abcamId) return `https://www.abcam.com/en-us/search?keywords=${encodeURIComponent(abcamId)}`;
+  const santaCruzId = src.match(/\b(sc-\d{3,7})\b/i)?.[1];
+  if (santaCruzId) {
+    return `https://www.scbt.com/p/${encodeURIComponent(santaCruzId.toLowerCase())}`;
+  }
+  const mceId = src.match(/\b(HY-[A-Za-z0-9\-]{3,12})\b/i)?.[1];
+  if (mceId) {
+    return `https://www.medchemexpress.com/search.html?q=${encodeURIComponent(mceId)}`;
+  }
+  const selleckId = src.match(/\b(S\d{4,5})\b/)?.[1];
+  if (selleckId && /selleck/i.test(src)) {
+    return `https://www.selleckchem.com/search.html?searchDTO.searchParam=${encodeURIComponent(selleckId)}`;
+  }
+  const catToken = src.match(/(?:cat(?:alog)?\.?\s*(?:no\.?|#|number)?[:\s]*|#)\s*([A-Za-z0-9][A-Za-z0-9\-_.]{2,20})/i)?.[1] || src.match(/\b([A-Z]{1,4}[-]?\d{3,7}[A-Za-z0-9\-]*)\b/)?.[1] || "";
+  const queryTerm = catToken || `${name} ${src}`.trim();
+  const encQuery = encodeURIComponent(queryTerm);
+  const vendorRules = [
+    { test: /abcam/i, url: (q) => `https://www.abcam.com/en-us/search?keywords=${q}` },
+    { test: /cell\s*signaling|\bcst\b/i, url: (q) => `https://www.cellsignal.com/search?Ntt=${q}` },
+    { test: /sigma|merck|millipore/i, url: (q) => `https://www.sigmaaldrich.com/US/en/search/${q}` },
+    {
+      test: /thermo\s*fisher|invitrogen|gibco|pierce|applied\s*biosystems/i,
+      url: (q) => `https://www.thermofisher.com/search/results?query=${q}`
+    },
+    { test: /new\s*england\s*biolabs|\bneb\b/i, url: (q) => `https://www.neb.com/en-us/search?q=${q}` },
+    { test: /qiagen/i, url: (q) => `https://www.qiagen.com/us/search-results?q=${q}` },
+    { test: /bio-?rad/i, url: (q) => `https://www.bio-rad.com/en-us/search?q=${q}` },
+    { test: /proteintech/i, url: (q) => `https://www.ptglab.com/search/?search=${q}` },
+    { test: /santa\s*cruz/i, url: (q) => `https://www.scbt.com/search?searchTerm=${q}` },
+    { test: /takara|clontech/i, url: (q) => `https://www.takarabio.com/search-results?q=${q}` },
+    { test: /promega/i, url: (q) => `https://www.promega.com/search/?q=${q}` },
+    { test: /roche/i, url: (q) => `https://www.sigmaaldrich.com/US/en/search/${q}` },
+    { test: /cytiva|ge\s*healthcare/i, url: (q) => `https://www.cytivalifesciences.com/en/us/search?q=${q}` },
+    { test: /\bidt\b|integrated\s*dna/i, url: (q) => `https://www.idtdna.com/pages/results?searchTerm=${q}` },
+    { test: /medchemexpress|\bmce\b/i, url: (q) => `https://www.medchemexpress.com/search.html?q=${q}` },
+    { test: /selleck/i, url: (q) => `https://www.selleckchem.com/search.html?searchDTO.searchParam=${q}` },
+    { test: /corning/i, url: (q) => `https://ecatalog.corning.com/life-sciences/b2c/US/en/search/${q}` },
+    { test: /vazyme|诺唯赞/i, url: (q) => `https://www.vazyme.com/search?q=${q}` },
+    { test: /biolegend/i, url: (q) => `https://www.biolegend.com/en-us/search-results?Keywords=${q}` },
+    { test: /bd\s*biosciences/i, url: (q) => `https://www.bdbiosciences.com/en-us/search-results?searchKey=${q}` },
+    { test: /jackson\s*immuno/i, url: (q) => `https://www.jacksonimmuno.com/catalog/search?q=${q}` },
+    { test: /addgene/i, url: (q) => `https://www.addgene.org/search/catalog/all/?q=${q}` },
+    { test: /atcc/i, url: (q) => `https://www.atcc.org/search#q=${q}` },
+    { test: /genscript|金斯瑞/i, url: (q) => `https://www.genscript.com/search.html?q=${q}` },
+    { test: /solarbio|索莱宝/i, url: (q) => `https://www.solarbio.com/search?q=${q}` },
+    { test: /beyotime|碧云天/i, url: (q) => `https://www.beyotime.com/search.do?q=${q}` }
+  ];
+  for (const rule of vendorRules) {
+    if (rule.test.test(src)) {
+      return rule.url(encQuery);
+    }
+  }
+  if (catToken && !isPureInHouse) {
+    return `https://www.google.com/search?q=${encodeURIComponent(`${src} ${name}`.trim())}`;
+  }
+  return null;
+}
 function buildMethodsBreakdownMessages(paper, attachmentsDigest) {
   const methodsParas = paper.paragraphs.filter((p) => p.sectionCategory === "methods");
   const sourceParas = methodsParas.length >= 2 ? methodsParas : paper.paragraphs.filter(
@@ -64791,20 +64907,39 @@ function buildMethodsBreakdownMessages(paper, attachmentsDigest) {
       `${p.sectionTitle} ${p.subHeading || ""} ${p.text}`
     )
   );
-  const bodyText = (sourceParas.length > 0 ? sourceParas : paper.paragraphs.slice(0, 12)).map((p) => `[P${p.index} · ${p.subHeading || p.sectionTitle}] ${p.text}`).join("\n\n").slice(0, 26e3);
+  const bodyText = (sourceParas.length > 0 ? sourceParas : paper.paragraphs.slice(0, 12)).map((p) => `[P${p.index} · ${p.subHeading || p.sectionTitle}] ${p.text}`).join("\n\n").slice(0, 24e3);
+  const dataAvailParts = [];
+  if (paper.dataAvailabilityText) {
+    dataAvailParts.push(`Data availability 原文：${paper.dataAvailabilityText.slice(0, 3500)}`);
+  }
+  if (paper.codeAvailabilityText) {
+    dataAvailParts.push(`Code availability 原文：${paper.codeAvailabilityText.slice(0, 1200)}`);
+  }
+  if (paper.accessions?.length) {
+    dataAvailParts.push(
+      `已自动探测编号：${paper.accessions.map((a) => `${a.database}:${a.accession}`).join(", ")}`
+    );
+  }
+  const dataAvailBlock = dataAvailParts.length ? `
+
+【数据与代码可用性 (Data / Code Availability)】
+${dataAvailParts.join("\n")}` : "";
   const siPart = attachmentsDigest ? `
 
 【已解析附属材料参考】
-${attachmentsDigest.slice(0, 5e3)}` : "";
+${attachmentsDigest.slice(0, 4500)}` : "";
   return [
     {
       role: "system",
-      content: `你是一位资深生命科学实验导师。请严格基于提供的论文 Methods 文本，输出可复现实验拆解结果。
+      content: `你是一位资深生命科学实验导师。请严格基于提供的论文 Methods 与 Data availability 文本，输出可复现实验拆解结果。
 要求：只输出一个合法 JSON 对象（不要输出 Markdown 代码块之外的多余文字），格式如下：
 {
   "summary": "用 2-3 句话概括本研究最核心的实验技术路线",
+  "dataAvailability": [
+    { "database": "EMPIAR|EMDB|PDB|GEO|SRA|PRIDE|UniProt|Simple Scattering|Zenodo|GitHub|其他", "accession": "精确编号（如 EMD-48285 / 9MI8 / EMPIAR-12081）", "description": "该条数据的中文简要说明（如 PARP1 NTD/DNA 原子模型）", "url": "如有精确直链可填，否则留空" }
+  ],
   "reagents": [
-    { "category": "抗体|蛋白/酶|细胞系/菌株|质粒/引物|化学试剂|耗材", "name": "名称", "sourceOrCatalog": "品牌/货号/构建信息（原文未写则留空）", "usage": "用途或浓度" }
+    { "category": "抗体|蛋白/酶|细胞系/菌株|质粒/引物|化学试剂|耗材", "name": "名称", "sourceOrCatalog": "原文品牌与货号（务必完整保留厂商名+货号以便生成链接；未写则留空）", "usage": "用途或浓度" }
   ],
   "instrumentsAndSoftware": [
     { "name": "仪器或软件名称", "versionOrModel": "型号/版本", "purpose": "在本文中的用途" }
@@ -64818,7 +64953,7 @@ ${attachmentsDigest.slice(0, 5e3)}` : "";
     }
   ]
 }
-严禁编造原文中不存在的货号或数值！若原文未给出某信息请填""或省略。`
+严禁编造原文中不存在的编号、货号或数值！若原文未给出某信息请填""。`
     },
     {
       role: "user",
@@ -64826,7 +64961,7 @@ ${attachmentsDigest.slice(0, 5e3)}` : "";
 期刊：${paper.journal}
 
 【Methods 正文】
-${bodyText}${siPart}`
+${bodyText}${dataAvailBlock}${siPart}`
     }
   ];
 }
@@ -64839,15 +64974,52 @@ function stripJsonFences(raw) {
   if (start >= 0 && end > start) return s.slice(start, end + 1);
   return s;
 }
-function parseMethodsBreakdownResponse(raw) {
+function parseMethodsBreakdownResponse(raw, fallbackAccessions = []) {
   const cleaned = stripJsonFences(raw);
   const parsed = JSON.parse(cleaned);
-  const reagents = Array.isArray(parsed.reagents) ? parsed.reagents.filter((r) => r && (r.name || r.usage)).map((r) => ({
-    category: String(r.category || "试剂/材料").trim(),
-    name: String(r.name || "").trim(),
-    sourceOrCatalog: r.sourceOrCatalog ? String(r.sourceOrCatalog).trim() : "",
-    usage: String(r.usage || "").trim()
-  })) : [];
+  const reagents = Array.isArray(parsed.reagents) ? parsed.reagents.filter((r) => r && (r.name || r.usage)).map((r) => {
+    const name = String(r.name || "").trim();
+    const sourceOrCatalog = r.sourceOrCatalog ? String(r.sourceOrCatalog).trim() : "";
+    const explicitUrl = r.productUrl && /^https?:\/\//i.test(String(r.productUrl)) ? String(r.productUrl).trim() : "";
+    const productUrl = explicitUrl || buildReagentProductUrl(name, sourceOrCatalog) || void 0;
+    return {
+      category: String(r.category || "试剂/材料").trim(),
+      name,
+      sourceOrCatalog,
+      productUrl,
+      usage: String(r.usage || "").trim()
+    };
+  }) : [];
+  const dataMap = /* @__PURE__ */ new Map();
+  if (Array.isArray(parsed.dataAvailability)) {
+    for (const d of parsed.dataAvailability) {
+      if (!d || !d.accession) continue;
+      const acc = String(d.accession).trim();
+      const db = String(d.database || "Database").trim();
+      const key = acc.toLowerCase();
+      if (!dataMap.has(key)) {
+        dataMap.set(key, {
+          database: db,
+          accession: acc,
+          description: String(d.description || "").trim(),
+          url: buildAccessionUrl(db, acc, d.url)
+        });
+      }
+    }
+  }
+  for (const fa of fallbackAccessions) {
+    if (!fa?.accession) continue;
+    const key = fa.accession.trim().toLowerCase();
+    if (!dataMap.has(key)) {
+      dataMap.set(key, {
+        database: fa.database || "Database",
+        accession: fa.accession.trim(),
+        description: fa.context ? String(fa.context).trim() : "原文 Data availability 声明编号",
+        url: buildAccessionUrl(fa.database, fa.accession, fa.url)
+      });
+    }
+  }
+  const dataAvailability = Array.from(dataMap.values());
   const instrumentsAndSoftware = Array.isArray(parsed.instrumentsAndSoftware) ? parsed.instrumentsAndSoftware.filter((i) => i && i.name).map((i) => ({
     name: String(i.name || "").trim(),
     versionOrModel: i.versionOrModel ? String(i.versionOrModel).trim() : "",
@@ -64863,6 +65035,7 @@ function parseMethodsBreakdownResponse(raw) {
     generatedAt: Date.now(),
     summary: String(parsed.summary || "").trim(),
     reagents,
+    dataAvailability,
     instrumentsAndSoftware,
     sopSteps
   };
@@ -64872,9 +65045,9 @@ function csvCell(val) {
   return `"${s.replace(/"/g, '""')}"`;
 }
 function exportReagentsToCsv(spec) {
-  const header = ["类别", "名称", "来源/货号", "用途与浓度"].map(csvCell).join(",");
+  const header = ["类别", "名称", "来源/货号", "产品链接", "用途与浓度"].map(csvCell).join(",");
   const rows = spec.reagents.map(
-    (r) => [r.category, r.name, r.sourceOrCatalog || "", r.usage].map(csvCell).join(",")
+    (r) => [r.category, r.name, r.sourceOrCatalog || "", r.productUrl || "", r.usage].map(csvCell).join(",")
   );
   return "\uFEFF" + [header, ...rows].join("\r\n");
 }
@@ -64882,9 +65055,10 @@ function exportReagentsToMarkdownTable(spec) {
   const lines = [
     "| 类别 | 名称 | 来源/货号 | 用途与浓度 |",
     "| :--- | :--- | :--- | :--- |",
-    ...spec.reagents.map(
-      (r) => `| ${r.category} | ${r.name} | ${r.sourceOrCatalog || "-"} | ${r.usage} |`
-    )
+    ...spec.reagents.map((r) => {
+      const srcCell = r.productUrl && r.sourceOrCatalog ? `[${r.sourceOrCatalog}](${r.productUrl})` : r.sourceOrCatalog || "-";
+      return `| ${r.category} | ${r.name} | ${srcCell} | ${r.usage} |`;
+    })
   ];
   return lines.join("\n");
 }
@@ -66868,16 +67042,76 @@ async function copyMarkdownNote() {
   await navigator.clipboard.writeText(md);
   showBanner("📋 已复制全文精读 Markdown 到剪贴板（可直接粘贴到 Notion / Obsidian）！");
 }
+function buildDataAvailabilityCardHtml() {
+  const specData = currentCache?.methodsBreakdown?.dataAvailability || [];
+  const domAccessions = currentPaper?.accessions || [];
+  const merged = /* @__PURE__ */ new Map();
+  for (const d of specData) {
+    const key = d.accession.trim().toLowerCase();
+    if (!key) continue;
+    merged.set(key, {
+      database: d.database,
+      accession: d.accession,
+      description: d.description || "Data availability 编号",
+      url: buildAccessionUrl(d.database, d.accession, d.url)
+    });
+  }
+  for (const fa of domAccessions) {
+    const key = fa.accession.trim().toLowerCase();
+    if (!key || merged.has(key)) continue;
+    merged.set(key, {
+      database: fa.database,
+      accession: fa.accession,
+      description: fa.context || "原文探测数据库编号",
+      url: buildAccessionUrl(fa.database, fa.accession, fa.url)
+    });
+  }
+  const items = Array.from(merged.values());
+  const daText = currentPaper?.dataAvailabilityText || "";
+  const caText = currentPaper?.codeAvailabilityText || "";
+  if (items.length === 0 && !daText && !caText) return "";
+  const chipsHtml = items.length > 0 ? `<div class="chip-row" style="margin:6px 0;">${items.map(
+    (it) => `<a class="methods-acc-chip" href="${escapeHtml2(it.url)}" target="_blank" rel="noopener" title="新窗口打开 ${escapeHtml2(it.database)} ${escapeHtml2(it.accession)}">🧬 ${escapeHtml2(it.database)}: <b>${escapeHtml2(it.accession)}</b> ↗</a>`
+  ).join("")}</div>` : "";
+  const tableHtml = items.length > 0 && specData.length > 0 ? `
+        <div class="methods-table-wrap">
+          <table class="methods-table">
+            <thead><tr><th>数据库</th><th>编号（新窗口直达）</th><th>数据说明</th></tr></thead>
+            <tbody>
+              ${items.map(
+    (it) => `<tr><td><span class="badge badge-slate">${escapeHtml2(it.database)}</span></td><td><a class="methods-ext-link" href="${escapeHtml2(it.url)}" target="_blank" rel="noopener">${escapeHtml2(it.accession)} ↗</a></td><td>${escapeHtml2(it.description)}</td></tr>`
+  ).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : "";
+  const rawDetailsHtml = daText || caText ? `<details class="fig-caption-details mt-6" style="padding:4px 0;background:transparent;">
+          <summary style="font-size:11px;cursor:pointer;color:#475569;">查看原文 Data / Code Availability 声明</summary>
+          <div class="fig-caption-body">
+            ${daText ? `<p class="md-p"><strong>Data Availability：</strong>${escapeHtml2(daText)}</p>` : ""}
+            ${caText ? `<p class="md-p"><strong>Code Availability：</strong>${escapeHtml2(caText)}</p>` : ""}
+          </div>
+        </details>` : "";
+  return `
+    <div class="action-card">
+      <div class="section-subtitle">🧬 数据与代码可用性（共 ${items.length} 个直达编号）</div>
+      ${chipsHtml}
+      ${tableHtml}
+      ${rawDetailsHtml}
+    </div>
+  `;
+}
 function renderMethodsPane() {
   const outEl = document.getElementById("methods-output");
   const copyBtn = document.getElementById("btn-methods-copy-md");
   const csvBtn = document.getElementById("btn-methods-export-csv");
   if (!outEl || !copyBtn || !csvBtn) return;
+  const dataAvailHtml = buildDataAvailabilityCardHtml();
   const spec = currentCache?.methodsBreakdown;
   if (!spec) {
     copyBtn.classList.add("hidden");
     csvBtn.classList.add("hidden");
-    outEl.innerHTML = '<div class="empty-hint">点击上方「✨ 一键拆解实验方法」，自动从全文 Methods 与已解析附属材料中提取试剂清单表（支持导出 CSV）、仪器软件与分步可执行 SOP。</div>';
+    outEl.innerHTML = dataAvailHtml + '<div class="empty-hint">点击上方「✨ 一键拆解实验方法」，自动从全文 Methods 与 Data availability 提取可跳转数据库编号、带产品链接的试剂清单表（支持导出 CSV）、仪器软件与分步可执行 SOP。</div>';
     return;
   }
   copyBtn.classList.toggle("hidden", spec.reagents.length === 0);
@@ -66890,9 +67124,12 @@ function renderMethodsPane() {
             <table class="methods-table">
               <thead><tr><th>类别</th><th>名称</th><th>来源/货号</th><th>用途与浓度</th></tr></thead>
               <tbody>
-                ${spec.reagents.map(
-    (r) => `<tr><td><span class="badge badge-slate">${escapeHtml2(r.category)}</span></td><td><b>${escapeHtml2(r.name)}</b></td><td>${escapeHtml2(r.sourceOrCatalog || "-")}</td><td>${escapeHtml2(r.usage)}</td></tr>`
-  ).join("")}
+                ${spec.reagents.map((r) => {
+    const pUrl = r.productUrl || buildReagentProductUrl(r.name, r.sourceOrCatalog);
+    const srcLabel = r.sourceOrCatalog || "-";
+    const srcCell = pUrl && r.sourceOrCatalog ? `<a class="methods-ext-link" href="${escapeHtml2(pUrl)}" target="_blank" rel="noopener" title="新窗口打开产品官网或检索页">${escapeHtml2(srcLabel)} ↗</a>` : escapeHtml2(srcLabel);
+    return `<tr><td><span class="badge badge-slate">${escapeHtml2(r.category)}</span></td><td><b>${escapeHtml2(r.name)}</b></td><td>${srcCell}</td><td>${escapeHtml2(r.usage)}</td></tr>`;
+  }).join("")}
               </tbody>
             </table>
           </div>
@@ -66923,14 +67160,14 @@ function renderMethodsPane() {
               </div>
             `
   ).join("") : "";
-  outEl.innerHTML = summaryHtml + reagentsHtml + instHtml + sopHtml;
+  outEl.innerHTML = summaryHtml + dataAvailHtml + reagentsHtml + instHtml + sopHtml;
 }
 async function runMethodsBreakdown() {
   if (!currentPaper || !currentCache) return;
   if (!ensureApiKeyOrOpenSettings()) return;
   if (isGenerating) return;
   activeAbortController = new AbortController();
-  setGeneratingState(true, "正在拆解 Methods 试剂清单、仪器软件与可执行 SOP...");
+  setGeneratingState(true, "正在拆解 Methods、数据可用性编号链接、试剂清单与可执行 SOP...");
   try {
     const digest = buildSupplementalContextDigest(currentPaper, currentCache, currentPaper.title);
     const raw = await streamLlmCompletion({
@@ -66940,11 +67177,13 @@ async function runMethodsBreakdown() {
       jsonMode: true,
       signal: activeAbortController.signal
     });
-    const parsed = parseMethodsBreakdownResponse(raw);
+    const parsed = parseMethodsBreakdownResponse(raw, currentPaper.accessions || []);
     currentCache.methodsBreakdown = parsed;
     await savePaperCache(currentCache);
     renderMethodsPane();
-    showBanner(`✅ 方法拆解完成：提取 ${parsed.reagents.length} 项试剂、${parsed.sopSteps.length} 个 SOP 模块！`);
+    showBanner(
+      `✅ 方法拆解完成：${parsed.dataAvailability?.length || 0} 个直达数据编号、${parsed.reagents.length} 项试剂、${parsed.sopSteps.length} 个 SOP 模块！`
+    );
   } catch (err) {
     if (err.name !== "AbortError") {
       showBanner(`❌ 方法拆解失败：${err.message || err}`, { error: true });

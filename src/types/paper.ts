@@ -332,7 +332,15 @@ export interface MethodsReagentItem {
   category: string;
   name: string;
   sourceOrCatalog?: string;
+  productUrl?: string;
   usage: string;
+}
+
+export interface MethodsDataItem {
+  database: string;
+  accession: string;
+  description: string;
+  url: string;
 }
 
 export interface MethodsInstrumentItem {
@@ -352,6 +360,7 @@ export interface MethodsBreakdownSpec {
   generatedAt: number;
   summary: string;
   reagents: MethodsReagentItem[];
+  dataAvailability?: MethodsDataItem[];
   instrumentsAndSoftware: MethodsInstrumentItem[];
   sopSteps: MethodsSopModule[];
 }
