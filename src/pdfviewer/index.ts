@@ -674,6 +674,14 @@ async function bootstrap() {
     const bytes = await fetchPdfBytes(pdfSrcUrl);
     pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
     $('span-page-count').textContent = String(pdfDoc.numPages);
+    try {
+      const firstPage = await pdfDoc.getPage(1);
+      const vp1 = firstPage.getViewport({ scale: 1 });
+      const avail = Math.max(360, $('pdf-viewport').clientWidth - 48);
+      currentScale = Math.round(Math.min(1.35, Math.max(0.85, avail / vp1.width)) * 100) / 100;
+    } catch {
+      // Keep default scale
+    }
     setStatus('');
     await renderAllPages();
 

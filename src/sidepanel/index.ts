@@ -72,6 +72,17 @@ import {
   SCI_HUB_MIRRORS,
 } from '../lib/metrics';
 import { computeNeuralGraphLayout, fetchCitationGraph } from '../lib/citationGraph';
+import {
+  buildMethodsBreakdownMessages,
+  exportReagentsToCsv,
+  exportReagentsToMarkdownTable,
+  parseMethodsBreakdownResponse,
+} from '../lib/methods';
+import {
+  buildBibtexCitation,
+  buildRisCitation,
+  downloadCitationFile,
+} from '../lib/citationExport';
 
 let currentTabId: number | null = null;
 let currentPaper: ExtractedPaper | null = null;
@@ -99,11 +110,11 @@ let activeTabName:
   | 'overview'
   | 'paragraphs'
   | 'figures'
-  | 'voice'
-  | 'annotations'
+  | 'methods'
   | 'attachments'
-  | 'ppt'
+  | 'voice'
   | 'citations'
+  | 'annotations'
   | 'bookmarks'
   | 'export' = 'overview';
 let selectedSectionFilter = 'core';
@@ -184,13 +195,14 @@ function ensureApiKeyOrOpenSettings(): boolean {
   return true;
 }
 
-function switchTab(tabName: typeof activeTabName) {
-  activeTabName = tabName;
+function switchTab(tabName: typeof activeTabName | 'ppt') {
+  const resolved: typeof activeTabName = tabName === 'ppt' ? 'export' : tabName;
+  activeTabName = resolved;
   document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === resolved);
   });
   document.querySelectorAll('.tab-pane').forEach((pane) => {
-    pane.classList.toggle('active', pane.id === `tab-${tabName}`);
+    pane.classList.toggle('active', pane.id === `tab-${resolved}`);
   });
 
   if (gazePollTimer !== null) {
@@ -198,7 +210,7 @@ function switchTab(tabName: typeof activeTabName) {
     gazePollTimer = null;
   }
 
-  if (tabName === 'voice') {
+  if (resolved === 'voice') {
     refreshMicPermissionUi();
     syncReadingGazeContext();
     gazePollTimer = window.setInterval(() => {
@@ -207,34 +219,33 @@ function switchTab(tabName: typeof activeTabName) {
       }
     }, 2500);
   }
-  if (tabName === 'bookmarks') {
+  if (resolved === 'bookmarks') {
     refreshBookmarksView();
   }
-  if (tabName === 'citations' && currentPaper && !currentCitationGraph) {
+  if (resolved === 'citations' && currentPaper && !currentCitationGraph) {
     renderCitationGraphPane();
+  }
+  if (resolved === 'methods') {
+    renderMethodsPane();
+  }
+}
+
+function setMicroBadge(id: string, count: number) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (count > 0) {
+    el.textContent = count > 99 ? '99+' : String(count);
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
   }
 }
 
 function updateTabBadges() {
-  const annBtn = document.getElementById('tab-btn-annotations');
-  if (annBtn) {
-    annBtn.textContent = currentAnnotations.length > 0 ? `🖍️ 笔记(${currentAnnotations.length})` : '🖍️ 笔记';
-  }
-  const attBtn = document.getElementById('tab-btn-attachments');
-  if (attBtn) {
-    const cnt = currentPaper?.attachments?.length || 0;
-    attBtn.textContent = cnt > 0 ? `📎 附件(${cnt})` : '📎 附件';
-  }
-  const pptBtn = document.getElementById('tab-btn-ppt');
-  if (pptBtn) {
-    const slideCnt = currentCache?.pptDeck?.slides?.length || 0;
-    pptBtn.textContent = slideCnt > 0 ? `🎞️ PPT(${slideCnt})` : '🎞️ PPT';
-  }
-  const bmBtn = document.getElementById('tab-btn-bookmarks');
-  if (bmBtn) {
-    const cnt = bookmarkStore.papers.length;
-    bmBtn.textContent = cnt > 0 ? `⭐ 收藏(${cnt})` : '⭐ 收藏夹';
-  }
+  setMicroBadge('badge-annotations', currentAnnotations.length);
+  setMicroBadge('badge-attachments', currentPaper?.attachments?.length || 0);
+  setMicroBadge('badge-ppt', currentCache?.pptDeck?.slides?.length || 0);
+  setMicroBadge('badge-bookmarks', bookmarkStore.papers.length);
 }
 
 function updateProviderBadge() {
@@ -582,6 +593,7 @@ function renderAllViews() {
   renderOverviewPane();
   renderParagraphsPane();
   renderFiguresPane();
+  renderMethodsPane();
   renderVoicePane();
   renderAnnotationsPane();
   renderAttachmentsPane();
@@ -2121,15 +2133,21 @@ function renderPptPane() {
           ? '封面'
           : s.kind === 'background_literature'
             ? '背景文献'
-            : s.kind === 'background_cartoon'
-              ? '假设卡通'
-              : s.kind === 'research_design'
-                ? '研究设计'
-                : s.kind === 'working_model_cartoon'
-                  ? '机制模型'
-                  : s.kind === 'limitations_future'
-                    ? '局限展望'
-                    : s.figureLabel || `P${idx + 1}`;
+            : s.kind === 'author_background'
+              ? '作者简介'
+              : s.kind === 'paper_overview'
+                ? '内容总览'
+                : s.kind === 'closing_qa'
+                  ? '致谢Q&A'
+                  : s.kind === 'background_cartoon'
+                    ? '假设卡通'
+                    : s.kind === 'research_design'
+                      ? '研究设计'
+                      : s.kind === 'working_model_cartoon'
+                        ? '机制模型'
+                        : s.kind === 'limitations_future'
+                          ? '局限展望'
+                          : s.figureLabel || `P${idx + 1}`;
       return `<button type="button" class="ppt-pill-btn ${idx === selectedPptSlideIndex ? 'active' : ''}" data-ppt-goto="${idx}">${idx + 1}. ${escapeHtml(shortLbl)}</button>`;
     })
     .join('');
@@ -2148,49 +2166,106 @@ function renderPptPane() {
   // Render live 16:9 slide preview card
   canvasEl.className = `ppt-slide-canvas ppt-theme-${deck.theme || selectedPptTheme}`;
 
-  const cartoonHtml = slide.diagramSpec
-    ? `<div class="ppt-preview-svg-box">${renderMechanismCartoonSvg(slide.diagramSpec, deck.theme || selectedPptTheme)}</div>`
-    : '';
-
-  const imgSrc = slide.figureDataUrl || slide.figureImageUrl || '';
-  const figHtml =
-    (slide.kind === 'main_figure' || slide.kind === 'supp_figure') && imgSrc
-      ? `<div class="ppt-preview-fig-box"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(slide.figureLabel || 'Figure')}" loading="lazy" /></div>`
+  if (slide.kind === 'author_background' && slide.authorProfile) {
+    const ap = slide.authorProfile;
+    const linksHtml = (ap.profileLinks || [])
+      .map(
+        (l) =>
+          `<a href="${escapeHtml(l.url)}" target="_blank" rel="noopener">↗ ${escapeHtml(l.label)}</a>`,
+      )
+      .join('');
+    canvasEl.innerHTML = `
+      <span class="ppt-preview-badge">${escapeHtml(slide.sectionTag)}</span>
+      <div class="ppt-preview-title">${escapeHtml(slide.actionTitle)}</div>
+      <div class="ppt-author-preview mt-6">
+        <div class="ppt-author-left">
+          <img class="ppt-author-avatar" src="${escapeHtml(ap.photoDataUrl || '')}" alt="${escapeHtml(ap.name)}" />
+          <div style="font-weight:700;font-size:11.5px;color:#0f172a;">${escapeHtml(ap.name)}</div>
+          ${ap.hIndex !== undefined ? `<span class="badge badge-teal">h-index ${ap.hIndex}</span>` : ''}
+          ${ap.citedByCount !== undefined ? `<span class="badge badge-slate">被引 ${ap.citedByCount}</span>` : ''}
+          <button type="button" id="btn-upload-author-photo" class="mini-btn" style="font-size:10px;padding:2px 6px;">📷 替换照片</button>
+        </div>
+        <div class="ppt-author-right">
+          ${ap.affiliation ? `<div style="font-weight:600;color:#0f766e;margin-bottom:4px;">${escapeHtml(ap.affiliation)}</div>` : ''}
+          <ul class="ppt-preview-bullets">${(ap.bioHighlights || slide.bullets || []).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>
+          ${ap.researchTopics?.length ? `<div style="font-size:10.5px;color:#475569;margin-top:4px;"><b>研究方向：</b>${escapeHtml(ap.researchTopics.join(' · '))}</div>` : ''}
+          ${linksHtml ? `<div class="ppt-author-links">${linksHtml}</div>` : ''}
+        </div>
+      </div>
+    `;
+    document.getElementById('btn-upload-author-photo')?.addEventListener('click', () => {
+      document.getElementById('input-author-photo')?.click();
+    });
+  } else if (slide.kind === 'paper_overview' && slide.overviewQuadrants) {
+    const ov = slide.overviewQuadrants;
+    const renderList = (arr: string[]) =>
+      `<ul style="margin:0 0 0 14px;padding:0;">${arr.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`;
+    canvasEl.innerHTML = `
+      <span class="ppt-preview-badge">${escapeHtml(slide.sectionTag)}</span>
+      <div class="ppt-preview-title">${escapeHtml(slide.actionTitle)}</div>
+      <div class="ppt-quad-grid">
+        <div class="ppt-quad-card" style="border-top:3px solid #2563eb;"><div class="ppt-quad-title" style="color:#1d4ed8;">01 · 研究进展与痛点</div>${renderList(ov.progress)}</div>
+        <div class="ppt-quad-card" style="border-top:3px solid #0d9488;"><div class="ppt-quad-title" style="color:#0f766e;">02 · 本文主要结论</div>${renderList(ov.conclusions)}</div>
+        <div class="ppt-quad-card" style="border-top:3px solid #0f172a;"><div class="ppt-quad-title" style="color:#0f172a;">03 · 方法与技术路线</div>${renderList(ov.methods)}</div>
+        <div class="ppt-quad-card" style="border-top:3px solid #d97706;"><div class="ppt-quad-title" style="color:#b45309;">04 · 本研究局限性</div>${renderList(ov.limitations)}</div>
+      </div>
+    `;
+  } else if (slide.kind === 'closing_qa') {
+    canvasEl.innerHTML = `
+      <div class="ppt-closing-box">
+        <div style="font-size:20px;font-weight:800;letter-spacing:1px;">THANK YOU &amp; Q&amp;A</div>
+        <div style="font-size:13.5px;color:#99f6e4;margin-top:6px;">${escapeHtml(slide.actionTitle)}</div>
+        ${slide.subtitle ? `<div style="font-size:10.5px;color:#cbd5e1;margin-top:6px;">${escapeHtml(slide.subtitle)}</div>` : ''}
+        <ul style="text-align:left;font-size:11px;color:#f1f5f9;margin:10px auto 0 auto;max-width:92%;line-height:1.5;">
+          ${(slide.bullets || []).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+        </ul>
+      </div>
+    `;
+  } else {
+    const cartoonHtml = slide.diagramSpec
+      ? `<div class="ppt-preview-svg-box">${renderMechanismCartoonSvg(slide.diagramSpec, deck.theme || selectedPptTheme)}</div>`
       : '';
 
-  const litPtsHtml =
-    slide.literaturePoints && slide.literaturePoints.length > 0
-      ? `<div class="ppt-preview-lit-grid">${slide.literaturePoints
-          .map(
-            (lp) => `
-              <div class="ppt-preview-lit-card">
-                <div style="font-weight:700;color:#0f2942;">${escapeHtml(lp.citationLabel)} · ${escapeHtml(lp.point)}</div>
-                <div style="color:#475569;margin-top:2px;">${escapeHtml(lp.evidenceSummary)}</div>
-              </div>
-            `,
-          )
-          .join('')}</div>`
+    const imgSrc = slide.figureDataUrl || slide.figureImageUrl || '';
+    const figHtml =
+      (slide.kind === 'main_figure' || slide.kind === 'supp_figure') && imgSrc
+        ? `<div class="ppt-preview-fig-box"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(slide.figureLabel || 'Figure')}" loading="lazy" /></div>`
+        : '';
+
+    const litPtsHtml =
+      slide.literaturePoints && slide.literaturePoints.length > 0
+        ? `<div class="ppt-preview-lit-grid">${slide.literaturePoints
+            .map(
+              (lp) => `
+                <div class="ppt-preview-lit-card">
+                  <div style="font-weight:700;color:#0f2942;">${escapeHtml(lp.citationLabel)} · ${escapeHtml(lp.point)}</div>
+                  <div style="color:#475569;margin-top:2px;">${escapeHtml(lp.evidenceSummary)}</div>
+                </div>
+              `,
+            )
+            .join('')}</div>`
+        : '';
+
+    const bulletsHtml =
+      slide.bullets && slide.bullets.length > 0
+        ? `<ul class="ppt-preview-bullets">${slide.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+        : '';
+
+    const calloutHtml = slide.highlightCallout
+      ? `<div class="ppt-preview-callout">💡 核心亮点：${escapeHtml(slide.highlightCallout)}</div>`
       : '';
 
-  const bulletsHtml =
-    slide.bullets && slide.bullets.length > 0
-      ? `<ul class="ppt-preview-bullets">${slide.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
-      : '';
-
-  const calloutHtml = slide.highlightCallout
-    ? `<div class="ppt-preview-callout">💡 核心亮点：${escapeHtml(slide.highlightCallout)}</div>`
-    : '';
-
-  canvasEl.innerHTML = `
-    <span class="ppt-preview-badge">${escapeHtml(slide.sectionTag)}</span>
-    <div class="ppt-preview-title">${escapeHtml(slide.actionTitle)}</div>
-    ${slide.subtitle ? `<div class="ppt-preview-subtitle">${escapeHtml(slide.subtitle)}</div>` : ''}
-    ${cartoonHtml}
-    ${figHtml}
-    ${litPtsHtml}
-    ${bulletsHtml}
-    ${calloutHtml}
-  `;
+    canvasEl.innerHTML = `
+      <span class="ppt-preview-badge">${escapeHtml(slide.sectionTag)}</span>
+      <div class="ppt-preview-title">${escapeHtml(slide.actionTitle)}</div>
+      ${slide.subtitle ? `<div class="ppt-preview-subtitle">${escapeHtml(slide.subtitle)}</div>` : ''}
+      ${cartoonHtml}
+      ${figHtml}
+      ${litPtsHtml}
+      ${bulletsHtml}
+      ${calloutHtml}
+    `;
+  }
 
   notesEl.value = slide.speakerNotes || '';
   editTitleEl.value = slide.actionTitle || '';
@@ -2438,7 +2513,133 @@ async function copyMarkdownNote() {
 }
 
 /* ==================== SETTINGS MODAL ==================== */
-/* ==================== v0.4: JOURNAL METRICS, SCI-HUB & QUICK TRANSLATE BAR ==================== */
+/* ==================== v0.5: METHODS BREAKDOWN (REAGENTS + INSTRUMENTS + SOP) ==================== */
+function renderMethodsPane() {
+  const outEl = document.getElementById('methods-output');
+  const copyBtn = document.getElementById('btn-methods-copy-md');
+  const csvBtn = document.getElementById('btn-methods-export-csv');
+  if (!outEl || !copyBtn || !csvBtn) return;
+
+  const spec = currentCache?.methodsBreakdown;
+  if (!spec) {
+    copyBtn.classList.add('hidden');
+    csvBtn.classList.add('hidden');
+    outEl.innerHTML =
+      '<div class="empty-hint">点击上方「✨ 一键拆解实验方法」，自动从全文 Methods 与已解析附属材料中提取试剂清单表（支持导出 CSV）、仪器软件与分步可执行 SOP。</div>';
+    return;
+  }
+
+  copyBtn.classList.toggle('hidden', spec.reagents.length === 0);
+  csvBtn.classList.toggle('hidden', spec.reagents.length === 0);
+
+  const summaryHtml = spec.summary
+    ? `<div class="action-card"><div class="section-subtitle">📌 核心技术路线总览</div><div style="font-size:12px;color:#1e293b;line-height:1.6;">${escapeHtml(spec.summary)}</div></div>`
+    : '';
+
+  const reagentsHtml =
+    spec.reagents.length > 0
+      ? `
+        <div class="action-card">
+          <div class="section-subtitle">🧫 关键试剂与材料清单（共 ${spec.reagents.length} 项）</div>
+          <div class="methods-table-wrap">
+            <table class="methods-table">
+              <thead><tr><th>类别</th><th>名称</th><th>来源/货号</th><th>用途与浓度</th></tr></thead>
+              <tbody>
+                ${spec.reagents
+                  .map(
+                    (r) =>
+                      `<tr><td><span class="badge badge-slate">${escapeHtml(r.category)}</span></td><td><b>${escapeHtml(r.name)}</b></td><td>${escapeHtml(r.sourceOrCatalog || '-')}</td><td>${escapeHtml(r.usage)}</td></tr>`,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `
+      : '';
+
+  const instHtml =
+    spec.instrumentsAndSoftware.length > 0
+      ? `
+        <div class="action-card">
+          <div class="section-subtitle">🖥️ 仪器设备与分析软件</div>
+          <div class="methods-table-wrap">
+            <table class="methods-table">
+              <thead><tr><th>名称</th><th>型号/版本</th><th>用途</th></tr></thead>
+              <tbody>
+                ${spec.instrumentsAndSoftware
+                  .map(
+                    (i) =>
+                      `<tr><td><b>${escapeHtml(i.name)}</b></td><td>${escapeHtml(i.versionOrModel || '-')}</td><td>${escapeHtml(i.purpose)}</td></tr>`,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `
+      : '';
+
+  const sopHtml =
+    spec.sopSteps.length > 0
+      ? spec.sopSteps
+          .map(
+            (m) => `
+              <div class="sop-card">
+                <div class="sop-card-title">📋 ${escapeHtml(m.moduleName)}</div>
+                <ol class="sop-steps-ol">${m.steps.map((st) => `<li>${escapeHtml(st)}</li>`).join('')}</ol>
+                ${
+                  m.keyParameters.length > 0
+                    ? `<div class="sop-params">${m.keyParameters.map((k) => `<span class="badge badge-teal">${escapeHtml(k)}</span>`).join('')}</div>`
+                    : ''
+                }
+                ${m.pitfalls ? `<div class="sop-pitfall">⚠️ <b>避坑提示：</b>${escapeHtml(m.pitfalls)}</div>` : ''}
+              </div>
+            `,
+          )
+          .join('')
+      : '';
+
+  outEl.innerHTML = summaryHtml + reagentsHtml + instHtml + sopHtml;
+}
+
+async function runMethodsBreakdown() {
+  if (!currentPaper || !currentCache) return;
+  if (!ensureApiKeyOrOpenSettings()) return;
+  if (isGenerating) return;
+
+  activeAbortController = new AbortController();
+  setGeneratingState(true, '正在拆解 Methods 试剂清单、仪器软件与可执行 SOP...');
+  try {
+    const digest = buildSupplementalContextDigest(currentPaper, currentCache, currentPaper.title);
+    const raw = await streamLlmCompletion({
+      settings: currentSettings,
+      messages: buildMethodsBreakdownMessages(currentPaper, digest),
+      temperature: 0.15,
+      jsonMode: true,
+      signal: activeAbortController.signal,
+    });
+    const parsed = parseMethodsBreakdownResponse(raw);
+    currentCache.methodsBreakdown = parsed;
+    await savePaperCache(currentCache);
+    renderMethodsPane();
+    showBanner(`✅ 方法拆解完成：提取 ${parsed.reagents.length} 项试剂、${parsed.sopSteps.length} 个 SOP 模块！`);
+  } catch (err) {
+    if ((err as Error).name !== 'AbortError') {
+      showBanner(`❌ 方法拆解失败：${(err as Error).message || err}`, { error: true });
+    }
+  } finally {
+    setGeneratingState(false);
+  }
+}
+
+/* ==================== v0.4/v0.5: JOURNAL METRICS, SCI-HUB & QUICK TRANSLATE BAR ==================== */
+function setBtnLabel(btn: HTMLElement, label: string) {
+  const span = btn.querySelector('span');
+  if (span) span.textContent = label;
+  else btn.textContent = label;
+}
+
 function updateMetricsAndQuickBarUi() {
   const ifBadge = $('meta-if');
   const qBadge = $('meta-quartile');
@@ -2474,7 +2675,10 @@ function updateMetricsAndQuickBarUi() {
     qBadge.classList.add('hidden');
   }
 
-  if (typeof currentMetrics?.citedByCount === 'number') {
+  if (typeof currentMetrics?.citedByCount === 'number' && currentPaper?.doi) {
+    citeBadge.textContent = `被引 ${currentMetrics.citedByCount}`;
+    citeBadge.classList.remove('hidden');
+  } else if (typeof currentMetrics?.citedByCount === 'number' && currentMetrics.resolvedDoi) {
     citeBadge.textContent = `被引 ${currentMetrics.citedByCount}`;
     citeBadge.classList.remove('hidden');
   } else {
@@ -2490,15 +2694,23 @@ function updateMetricsAndQuickBarUi() {
   const isSaved = Boolean(
     currentPaper && bookmarkStore.papers.some((p) => p.cacheKey === currentPaper!.cacheKey)
   );
-  bmBtn.textContent = isSaved ? '⭐ 已收藏' : '☆ 收藏';
+  setBtnLabel(bmBtn, isSaved ? '已收藏' : '收藏');
   bmBtn.classList.toggle('bookmarked', isSaved);
 
   transBtn.classList.toggle('active', currentPageTransActive);
-  transBtn.textContent = currentPageTransActive ? '🌐 已译·还原' : '🌐 翻译';
+  setBtnLabel(transBtn, currentPageTransActive ? '还原原文' : '翻译');
+}
+
+function isLikelyRealPaper(paper: ExtractedPaper): boolean {
+  if (paper.doi) return true;
+  if (paper.figures.length > 0) return true;
+  const journalLooksLikeDomain = /\.[a-z]{2,}$/i.test(paper.journal || '');
+  if (journalLooksLikeDomain && paper.paragraphs.length < 10) return false;
+  return paper.paragraphs.length >= 6 && (paper.title || '').length >= 20;
 }
 
 async function loadCurrentPaperMetricsAsync() {
-  if (!currentPaper) return;
+  if (!currentPaper || !isLikelyRealPaper(currentPaper)) return;
   const targetKey = currentPaper.cacheKey;
   try {
     const m = await fetchJournalMetricsAndOa({
@@ -3131,6 +3343,70 @@ async function init() {
       paperKey: currentPaper.cacheKey,
       title: currentPaper.title,
     });
+  });
+
+  // v0.5 EndNote (.ris) & Zotero (.bib) one-click citation export
+  $('btn-export-endnote').addEventListener('click', () => {
+    if (!currentPaper) {
+      showBanner('请先打开一篇学术论文网页后再导出 EndNote 引文。', { error: true });
+      return;
+    }
+    downloadCitationFile(buildRisCitation(currentPaper), currentPaper.title || 'paper', 'ris');
+    showBanner('📥 已导出 EndNote/Zotero 通用 .ris 引文文件，双击即可导入文献库！');
+  });
+  $('btn-export-zotero').addEventListener('click', () => {
+    if (!currentPaper) {
+      showBanner('请先打开一篇学术论文网页后再导出 Zotero 引文。', { error: true });
+      return;
+    }
+    downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
+    showBanner('📥 已导出 Zotero/Overleaf 通用 .bib 引文文件！');
+  });
+
+  // v0.5 Methods Breakdown controls
+  $('btn-run-methods').addEventListener('click', runMethodsBreakdown);
+  $('btn-methods-copy-md').addEventListener('click', async () => {
+    const spec = currentCache?.methodsBreakdown;
+    if (!spec) return;
+    try {
+      await navigator.clipboard.writeText(exportReagentsToMarkdownTable(spec));
+      showBanner('📋 已复制试剂与材料 Markdown 表格到剪贴板！');
+    } catch {
+      showBanner('⚠️ 剪贴板写入失败，请手动复制或使用「导出 CSV」。', { error: true });
+    }
+  });
+  $('btn-methods-export-csv').addEventListener('click', () => {
+    const spec = currentCache?.methodsBreakdown;
+    if (!spec || !currentPaper) return;
+    const csv = exportReagentsToCsv(spec);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(currentPaper.title || 'methods').replace(/[^a-zA-Z0-9\u4e00-\u9fa5\-_]+/g, '_').slice(0, 42)}-reagents.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+    showBanner('⬇️ 已导出试剂与材料清单 .csv（UTF-8 BOM，Excel 打开无乱码）！');
+  });
+
+  // v0.5 Corresponding author photo upload override (auto-embeds into .pptx)
+  $('input-author-photo').addEventListener('change', (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file || !currentCache?.pptDeck) return;
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl || !currentCache?.pptDeck) return;
+      const authorSlide = currentCache.pptDeck.slides.find((s) => s.kind === 'author_background');
+      if (authorSlide?.authorProfile) {
+        authorSlide.authorProfile.photoDataUrl = dataUrl;
+        await savePaperCache(currentCache);
+        renderPptPane();
+        showBanner('📷 通讯作者照片已更新，导出 .pptx 时将高清嵌入第 2 页！');
+      }
+    };
+    reader.readAsDataURL(file);
+    (e.target as HTMLInputElement).value = '';
   });
 
   const applyLivePageTranslateIfActive = async () => {

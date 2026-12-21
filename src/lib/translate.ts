@@ -64,6 +64,47 @@ export function getLanguageLabel(code: string): string {
   return found ? `${found.label}` : code;
 }
 
+/**
+ * Looks up a biomedical abbreviation/acronym definition in the paper's full text.
+ * Matches patterns like "poly(ADP-ribose) polymerase 1 (PARP1)" or "PARP1 (poly(ADP-ribose) polymerase 1)".
+ */
+export function findAbbreviationExpansionInText(term: string, fullText: string): string | null {
+  const cleanTerm = term.trim().replace(/[.,;:!?()[\]]+$/g, '');
+  if (!cleanTerm || !fullText) return null;
+  if (cleanTerm.length < 2 || cleanTerm.length > 14) return null;
+  if (!/^[A-Za-z][A-Za-z0-9\-/]*$/.test(cleanTerm)) return null;
+  // Skip plain lowercase common English words unless they contain digits/hyphens/uppercase
+  if (/^[a-z]+$/.test(cleanTerm)) return null;
+
+  const esc = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Pattern 1: "full name (TERM)"
+  const p1 = new RegExp(`([A-Za-z][A-Za-z0-9\\-/,\\s()]{4,85})\\s*\\(\\s*${esc}\\s*\\)`, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = p1.exec(fullText)) !== null) {
+    const raw = m[1].trim();
+    const parts = raw.split(/[.;:!?]\s+/);
+    let candidate = parts[parts.length - 1].replace(/^(the|a|an|of|and|with|by|in|for|such as|including)\s+/i, '').trim();
+    const words = candidate.split(/\s+/);
+    if (words.length > 9) {
+      candidate = words.slice(-8).join(' ');
+    }
+    if (candidate.length >= 5 && candidate.toLowerCase() !== cleanTerm.toLowerCase()) {
+      return candidate;
+    }
+  }
+
+  // Pattern 2: "TERM (full name)"
+  const p2 = new RegExp(`\\b${esc}\\s*\\(\\s*([A-Za-z][A-Za-z0-9\\-/,\\s]{4,75})\\s*\\)`, 'i');
+  const m2 = p2.exec(fullText);
+  if (m2?.[1]) {
+    const candidate = m2[1].split(/[.;:!?]/)[0].trim();
+    if (candidate.length >= 5 && candidate.toLowerCase() !== cleanTerm.toLowerCase()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 const singleCache = new Map<string, TranslateResult>();
 const MAX_CACHE_ENTRIES = 600;
 

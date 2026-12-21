@@ -867,3 +867,191 @@ try {
 }
 
 console.log('\nALL v0.4 COMPLETE TESTS (PPTX, LOCATE, PDF, TRANSLATE, IF, SCI-HUB, CITATION GRAPH) PASSED!');
+
+console.log('\n=== v0.5 Citation Export, Abbrev Lookup, Methods Breakdown & Dynamic All-Figure PPT Tests ===');
+const tmpCiteExpPath = path.resolve('scripts/.tmp-citeexp.mjs');
+const tmpMethodsPath = path.resolve('scripts/.tmp-methods.mjs');
+const tmpTr5Path = path.resolve('scripts/.tmp-translate-v5.mjs');
+const tmpPpt5Path = path.resolve('scripts/.tmp-ppt-v5.mjs');
+const tmpAuthor5Path = path.resolve('scripts/.tmp-author-v5.mjs');
+
+for (const [entry, out] of [
+  ['src/lib/citationExport.ts', tmpCiteExpPath],
+  ['src/lib/methods.ts', tmpMethodsPath],
+  ['src/lib/translate.ts', tmpTr5Path],
+  ['src/lib/ppt.ts', tmpPpt5Path],
+  ['src/lib/authorProfile.ts', tmpAuthor5Path],
+]) {
+  await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    outfile: out,
+    format: 'esm',
+    platform: 'node',
+    packages: 'external',
+    target: ['node22'],
+  });
+}
+
+try {
+  // 1. EndNote (.ris) & Zotero (.bib) citation export
+  const { buildRisCitation, buildBibtexCitation } = await import(pathToFileURL(tmpCiteExpPath).href);
+  const samplePaper = {
+    cacheKey: 'doi:10.1038/s41467-026-69375-3',
+    url: 'https://www.nature.com/articles/s41467-026-69375-3',
+    hostname: 'www.nature.com',
+    publisher: 'Nature Portfolio',
+    journal: 'Nature Communications',
+    title: 'PARP1-HPF1 structure and dynamics on nicked DNA',
+    doi: '10.1038/s41467-026-69375-3',
+    authors: ['Sverzhinsky, Aleksandr', 'Xue, Huijun'],
+    publishedDate: '2026-03-10',
+    abstractText: 'Structural analysis of PARP1-HPF1.',
+    paragraphs: [],
+    figures: [],
+    attachments: [],
+    accessions: [],
+    dataAvailabilityText: '',
+    codeAvailabilityText: '',
+    peerReviewHtmlText: '',
+    references: [],
+    extractedAt: Date.now(),
+  };
+  const ris = buildRisCitation(samplePaper);
+  const bib = buildBibtexCitation(samplePaper);
+  if (!ris.includes('TY  - JOUR') || !ris.includes('DO  - 10.1038/s41467-026-69375-3') || !ris.includes('ER  - ')) {
+    throw new Error(`Invalid RIS citation output:\n${ris}`);
+  }
+  if (!bib.startsWith('@article{') || !bib.includes('doi = {10.1038/s41467-026-69375-3}')) {
+    throw new Error(`Invalid BibTeX output:\n${bib}`);
+  }
+  console.log('EndNote RIS & Zotero BibTeX tests passed');
+
+  // 2. Bio abbreviation context expansion
+  const { findAbbreviationExpansionInText } = await import(pathToFileURL(tmpTr5Path).href);
+  const exp = findAbbreviationExpansionInText(
+    'PARP1',
+    'We studied poly(ADP-ribose) polymerase 1 (PARP1) dynamics on damaged chromatin.'
+  );
+  if (!exp || !exp.includes('poly(ADP-ribose) polymerase 1')) {
+    throw new Error(`Expected PARP1 expansion, got: ${exp}`);
+  }
+  console.log('Abbreviation lookup test passed: PARP1 =', exp);
+
+  // 3. Methods breakdown JSON parser & BOM CSV export
+  const { parseMethodsBreakdownResponse, exportReagentsToCsv } = await import(
+    pathToFileURL(tmpMethodsPath).href
+  );
+  const parsedMethods = parseMethodsBreakdownResponse(`\`\`\`json
+  {
+    "summary": "采用冷冻电镜与体外活性实验解析复合物。",
+    "reagents": [
+      { "category": "蛋白/酶", "name": "PARP1 WT", "sourceOrCatalog": "重组纯化", "usage": "100 nM" }
+    ],
+    "instrumentsAndSoftware": [
+      { "name": "Titan Krios", "versionOrModel": "300 kV", "purpose": "冷冻电镜数据采集" }
+    ],
+    "sopSteps": [
+      { "moduleName": "复合物组装", "steps": ["冰上孵育 30 min"], "keyParameters": ["4 °C", "30 min"], "pitfalls": "避免反复冻融" }
+    ]
+  }
+  \`\`\``);
+  const csv = exportReagentsToCsv(parsedMethods);
+  if (!csv.startsWith('\uFEFF') || !csv.includes('PARP1 WT') || parsedMethods.sopSteps.length !== 1) {
+    throw new Error('Methods breakdown parser or CSV export failed');
+  }
+  console.log('Methods breakdown & CSV export tests passed');
+
+  // 4. Dynamic ordered figure sequence (main -> linked supp -> next main -> unlinked supp)
+  const { buildOrderedFigureSequence, buildPptxBinary } = await import(pathToFileURL(tmpPpt5Path).href);
+  const orderedSeq = buildOrderedFigureSequence(
+    [
+      { id: 'Fig1', label: 'Fig. 1', number: '1', title: 'Fig 1', caption: 'c1', thumbUrl: '', highResUrl: '', referencingParagraphIds: [] },
+      { id: 'Fig2', label: 'Fig. 2', number: '2', title: 'Fig 2', caption: 'c2', thumbUrl: '', highResUrl: '', referencingParagraphIds: [] },
+    ],
+    [
+      { id: 'S2', label: 'Supplementary Fig. 2', caption: 's2', sourceTitle: 'SI', mentionCount: 2, linkedMainFigureLabel: 'Fig. 1' },
+      { id: 'S3', label: 'Supplementary Fig. 3', caption: 's3', sourceTitle: 'SI', mentionCount: 1 },
+      { id: 'S1', label: 'Extended Data Fig. 1', caption: 's1', sourceTitle: 'HTML', mentionCount: 3, linkedMainFigureLabel: 'Fig. 2' },
+    ]
+  );
+  const seqIds = orderedSeq.map((x) => x.id).join(',');
+  if (seqIds !== 'Fig1,S2,Fig2,S1,S3') {
+    throw new Error(`Expected ordered sequence Fig1,S2,Fig2,S1,S3, got ${seqIds}`);
+  }
+  console.log('Ordered figure sequence test passed:', seqIds);
+
+  // 5. Dynamic v0.5 PPTX template (cover -> author_background -> paper_overview -> main_figure -> supp_figure -> closing_qa)
+  const { generateAuthorMonogramSvgDataUrl } = await import(pathToFileURL(tmpAuthor5Path).href);
+  const v5Deck = {
+    deckTitle: 'PARP1-HPF1 v0.5 Test Deck',
+    subtitle: 'Dynamic 6-slide test',
+    theme: 'navy',
+    generatedAt: Date.now(),
+    relatedLiterature: [],
+    slides: [
+      { slideId: '1', slideIndex: 1, kind: 'cover', sectionTag: 'Nature Commun', actionTitle: 'PARP1-HPF1 Test', subtitle: '中文副标题', bullets: ['DOI: 10.1038/test'], speakerNotes: '第1页开场白' },
+      {
+        slideId: '2',
+        slideIndex: 2,
+        kind: 'author_background',
+        sectionTag: '背景介绍 · 通讯作者简介',
+        actionTitle: '通讯作者：John Jumper',
+        bullets: ['结构生物学专家'],
+        authorProfile: {
+          name: 'John Jumper',
+          affiliation: 'Google DeepMind',
+          hIndex: 42,
+          citedByCount: 53000,
+          researchTopics: ['Protein Structure'],
+          bioHighlights: ['AlphaFold 团队核心通讯作者'],
+          profileLinks: [{ label: 'ORCID', url: 'https://orcid.org/0000-0001-6169-6580' }],
+          photoDataUrl: generateAuthorMonogramSvgDataUrl('John Jumper'),
+        },
+        speakerNotes: '第2页通讯作者介绍备注',
+      },
+      {
+        slideId: '3',
+        slideIndex: 3,
+        kind: 'paper_overview',
+        sectionTag: '内容总览',
+        actionTitle: '研究进展、结论、方法与局限',
+        bullets: [],
+        overviewQuadrants: {
+          progress: ['进展A'],
+          conclusions: ['结论B'],
+          methods: ['冷冻电镜C'],
+          limitations: ['局限D'],
+        },
+        speakerNotes: '第3页四象限总览备注',
+      },
+      { slideId: '4', slideIndex: 4, kind: 'main_figure', sectionTag: '主图 Fig. 1', actionTitle: 'Fig. 1 揭示复合物组装', figureId: 'Fig1', figureLabel: 'Fig. 1', bullets: ['a: 构象重排'], speakerNotes: '第4页主图讲稿' },
+      { slideId: '5', slideIndex: 5, kind: 'supp_figure', sectionTag: '附图 S1', actionTitle: 'Supplementary Fig. 1 质控验证', figureId: 'S1', figureLabel: 'Supplementary Fig. 1', bullets: ['b: FSC 曲线'], speakerNotes: '第5页附图讲稿' },
+      { slideId: '6', slideIndex: 6, kind: 'closing_qa', sectionTag: '致谢与交流', actionTitle: '感谢聆听 · 欢迎提问', subtitle: 'DOI: 10.1038/test', bullets: ['问题1：生理相关性？'], speakerNotes: '第6页致谢收尾备注' },
+    ],
+  };
+
+  const v5Bytes = await buildPptxBinary(v5Deck);
+  const JSZipMod = (await import('jszip')).default;
+  const v5Zip = await JSZipMod.loadAsync(v5Bytes);
+  const v5Slides = Object.keys(v5Zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f));
+  const v5Notes = Object.keys(v5Zip.files).filter((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f));
+  if (v5Slides.length !== 6 || v5Notes.length !== 6) {
+    throw new Error(`Expected 6 v0.5 slides & 6 notesSlides, got ${v5Slides.length}/${v5Notes.length}`);
+  }
+  const s2Xml = await v5Zip.file('ppt/slides/slide2.xml').async('string');
+  const s6Xml = await v5Zip.file('ppt/slides/slide6.xml').async('string');
+  if (!s2Xml.includes('John Jumper') || !s6Xml.includes('THANK YOU')) {
+    throw new Error('v0.5 author_background or closing_qa slide XML missing expected content');
+  }
+  console.log(`v0.5 dynamic PPTX test passed (${v5Bytes.byteLength} bytes): 6 slides, 6 notesSlides`);
+} finally {
+  fs.rmSync(tmpCiteExpPath, { force: true });
+  fs.rmSync(tmpMethodsPath, { force: true });
+  fs.rmSync(tmpTr5Path, { force: true });
+  fs.rmSync(tmpPpt5Path, { force: true });
+  fs.rmSync(tmpAuthor5Path, { force: true });
+}
+
+console.log('\nALL v0.5 TESTS PASSED!');
+

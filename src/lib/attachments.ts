@@ -264,6 +264,7 @@ export interface ExtractedSuppFigure {
   dataUrl?: string;
   sourceTitle: string;
   mentionCount: number;
+  linkedMainFigureLabel?: string;
 }
 
 export function isSupplementaryFigureLabel(label: string, caption = ''): boolean {
@@ -281,35 +282,46 @@ function normalizeSuppKey(rawLabel: string): string {
   return fallbackNum ? `num:${fallbackNum[1]}` : rawLabel.toLowerCase();
 }
 
-function scanSuppMentionCounts(paper: ExtractedPaper): Map<string, number> {
+function scanSuppMentionCounts(paper: ExtractedPaper): {
+  counts: Map<string, number>;
+  linkedMainMap: Map<string, string>;
+} {
   const counts = new Map<string, number>();
-  const body = [
-    paper.abstractText || '',
-    ...(paper.paragraphs || []).map((p) => p.text),
-  ].join('\n');
+  const linkedMainMap = new Map<string, string>();
+  const bump = (key: string, paraText: string) => {
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (!linkedMainMap.has(key)) {
+      // Infer linked main figure from co-mention in same paragraph (e.g. "Fig. 2 ... Supplementary Fig. 3")
+      const mainMatch = paraText.match(/\bFig(?:ure)?\.?\s*(\d+)(?:[a-z])?\b/i);
+      if (mainMatch?.[1]) {
+        linkedMainMap.set(key, `Fig. ${mainMatch[1]}`);
+      }
+    }
+  };
 
-  const bump = (key: string) => counts.set(key, (counts.get(key) || 0) + 1);
+  for (const p of paper.paragraphs || []) {
+    const t = p.text || '';
+    for (const m of t.matchAll(/\bextended\s+data\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
+      bump(`ext:${m[1]}`, t);
+    }
+    for (const m of t.matchAll(/\bsupplementary\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
+      bump(`supp:${m[1]}`, t);
+    }
+    for (const m of t.matchAll(/\bfig(?:ure)?\.?\s*s(\d+)\b/gi)) {
+      bump(`supp:${m[1]}`, t);
+    }
+  }
 
-  for (const m of body.matchAll(/\bextended\s+data\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
-    bump(`ext:${m[1]}`);
-  }
-  for (const m of body.matchAll(/\bsupplementary\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
-    bump(`supp:${m[1]}`);
-  }
-  for (const m of body.matchAll(/\bfig(?:ure)?\.?\s*s(\d+)\b/gi)) {
-    bump(`supp:${m[1]}`);
-  }
-
-  return counts;
+  return { counts, linkedMainMap };
 }
 
 export async function extractKeySupplementaryFigures(
   paper: ExtractedPaper,
   tabId?: number | null,
   signal?: AbortSignal,
-  maxFigures = 5,
+  maxFigures = 16,
 ): Promise<ExtractedSuppFigure[]> {
-  const mentionCounts = scanSuppMentionCounts(paper);
+  const { counts: mentionCounts, linkedMainMap } = scanSuppMentionCounts(paper);
   const collected: ExtractedSuppFigure[] = [];
   const seenKeys = new Set<string>();
 
@@ -326,6 +338,7 @@ export async function extractKeySupplementaryFigures(
       imageUrl: fig.highResUrl || fig.thumbUrl,
       sourceTitle: '网页 Extended Data / 补充附图',
       mentionCount: mentionCounts.get(normKey) || 0,
+      linkedMainFigureLabel: linkedMainMap.get(normKey),
     });
   }
 
@@ -406,6 +419,7 @@ export async function extractKeySupplementaryFigures(
           dataUrl,
           sourceTitle: `${att.title} (P.${pageNum})`,
           mentionCount: mentionCounts.get(normKey) || 0,
+          linkedMainFigureLabel: linkedMainMap.get(normKey),
         });
 
         if (collected.length >= maxFigures + 3) break;

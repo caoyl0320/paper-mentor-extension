@@ -591,6 +591,7 @@ ${codeText}`;
     const normalizedUrl = pageUrl.split("#")[0].split("?")[0];
     const cacheKey = rawDoi ? `doi:${rawDoi.toLowerCase()}` : `url:${normalizedUrl}`;
     const references = extractReferencesFromDocument(doc, pageUrl, paragraphs);
+    const correspondingAuthors = extractCorrespondingAuthors(doc, authors);
     return {
       cacheKey,
       url: pageUrl,
@@ -610,8 +611,75 @@ ${codeText}`;
       codeAvailabilityText: extra.codeAvailabilityText,
       peerReviewHtmlText: extra.peerReviewHtmlText,
       references,
+      correspondingAuthors,
       extractedAt: Date.now()
     };
+  }
+  function extractCorrespondingAuthors(doc, allAuthors = []) {
+    const results = [];
+    const seen = /* @__PURE__ */ new Set();
+    const pushAuthor = (info) => {
+      const cleanName = cleanText(info.name || "").replace(/[\d*†‡§¶]+$/g, "").trim();
+      if (!cleanName || cleanName.length < 2) return;
+      const key = cleanName.toLowerCase();
+      if (seen.has(key)) {
+        const existing = results.find((r) => r.name.toLowerCase() === key);
+        if (existing) {
+          if (!existing.email && info.email) existing.email = info.email;
+          if (!existing.orcid && info.orcid) existing.orcid = info.orcid;
+          if (!existing.affiliation && info.affiliation) existing.affiliation = info.affiliation;
+        }
+        return;
+      }
+      seen.add(key);
+      results.push({ ...info, name: cleanName });
+    };
+    const correspEls = Array.from(
+      doc.querySelectorAll(
+        '[id^="corresp-"], .c-article-author-correspondence, .corresp, #correspondence, [data-test="correspondence-info"]'
+      )
+    );
+    for (const el of correspEls) {
+      const text = cleanText(el.textContent || "");
+      const emailMatch = text.match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
+      const mailtoHref = el.querySelector('a[href^="mailto:"]')?.getAttribute("href") || "";
+      const email = mailtoHref ? mailtoHref.replace(/^mailto:/i, "").split("?")[0].trim() : emailMatch?.[1];
+      const orcidHref = el.querySelector('a[href*="orcid.org"]')?.getAttribute("href") || "";
+      const orcid = orcidHref.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i)?.[0];
+      const nameMatch = text.match(/Correspondence(?:\s+and\s+requests\s+for\s+materials)?\s+(?:should\s+be\s+addressed\s+to|to)\s+([^.,;]+?)(?:\s*\(|\s*\.|$)/i);
+      if (nameMatch?.[1]) {
+        pushAuthor({ name: nameMatch[1], email, orcid });
+      } else {
+        const anchorNames = Array.from(el.querySelectorAll('a[data-test="author-name"], a[href*="#auth-"]')).map((a) => cleanText(a.textContent || "")).filter(Boolean);
+        for (const n of anchorNames) {
+          pushAuthor({ name: n, email, orcid });
+        }
+      }
+    }
+    const authorItems = Array.from(
+      doc.querySelectorAll(
+        '.c-article-author-list__item, .author-group .author, .contributors .name, [data-test="author-item"]'
+      )
+    );
+    for (const item of authorItems) {
+      const hasCorrMarker = Boolean(
+        item.querySelector(
+          'a[id^="corresp-"], a[href^="#corresp-"], a[href^="mailto:"], [title*="corresponding" i], svg[aria-label*="correspond" i], .c-article-author-list__svg-corresp'
+        )
+      );
+      if (!hasCorrMarker) continue;
+      const nameEl = item.querySelector('a[data-test="author-name"], a, span');
+      const name = cleanText(nameEl?.textContent || "");
+      const orcidHref = item.querySelector('a[href*="orcid.org"]')?.getAttribute("href") || "";
+      const orcid = orcidHref.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i)?.[0];
+      const mailHref = item.querySelector('a[href^="mailto:"]')?.getAttribute("href") || "";
+      const email = mailHref ? mailHref.replace(/^mailto:/i, "").split("?")[0].trim() : void 0;
+      if (name) pushAuthor({ name, email, orcid });
+    }
+    if (results.length === 0 && allAuthors.length > 0) {
+      pushAuthor({ name: allAuthors[allAuthors.length - 1] });
+    }
+    return results.slice(0, 4);
   }
   function cleanRefNoise(raw) {
     return raw.replace(/\b(Article|CAS|PubMed|PubMed Central|Google Scholar|ADS|CrossRef|Web of Science)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -1386,6 +1454,37 @@ ${item.note}`);
     const found = TRANSLATE_LANGUAGES.find((l) => l.code === code);
     return found ? `${found.label}` : code;
   }
+  function findAbbreviationExpansionInText(term, fullText) {
+    const cleanTerm = term.trim().replace(/[.,;:!?()[\]]+$/g, "");
+    if (!cleanTerm || !fullText) return null;
+    if (cleanTerm.length < 2 || cleanTerm.length > 14) return null;
+    if (!/^[A-Za-z][A-Za-z0-9\-/]*$/.test(cleanTerm)) return null;
+    if (/^[a-z]+$/.test(cleanTerm)) return null;
+    const esc = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const p1 = new RegExp(`([A-Za-z][A-Za-z0-9\\-/,\\s()]{4,85})\\s*\\(\\s*${esc}\\s*\\)`, "g");
+    let m;
+    while ((m = p1.exec(fullText)) !== null) {
+      const raw = m[1].trim();
+      const parts = raw.split(/[.;:!?]\s+/);
+      let candidate = parts[parts.length - 1].replace(/^(the|a|an|of|and|with|by|in|for|such as|including)\s+/i, "").trim();
+      const words = candidate.split(/\s+/);
+      if (words.length > 9) {
+        candidate = words.slice(-8).join(" ");
+      }
+      if (candidate.length >= 5 && candidate.toLowerCase() !== cleanTerm.toLowerCase()) {
+        return candidate;
+      }
+    }
+    const p2 = new RegExp(`\\b${esc}\\s*\\(\\s*([A-Za-z][A-Za-z0-9\\-/,\\s]{4,75})\\s*\\)`, "i");
+    const m2 = p2.exec(fullText);
+    if (m2?.[1]) {
+      const candidate = m2[1].split(/[.;:!?]/)[0].trim();
+      if (candidate.length >= 5 && candidate.toLowerCase() !== cleanTerm.toLowerCase()) {
+        return candidate;
+      }
+    }
+    return null;
+  }
 
   // src/lib/metrics.ts
   function cleanDoi(raw) {
@@ -1923,12 +2022,18 @@ ${item.note}`);
     const optionsHtml = TRANSLATE_LANGUAGES.map(
       (l) => `<option value="${escapeHtml(l.code)}" ${l.code === currentTranslateLang ? "selected" : ""}>${escapeHtml(l.label)} (${escapeHtml(l.nativeName)})</option>`
     ).join("");
+    const abbrevExpansion = findAbbreviationExpansionInText(
+      sourceText,
+      currentPaperParagraphs.map((p) => p.text).join(" ")
+    );
+    const abbrevHtml = abbrevExpansion ? `<div class="pm-tr-abbrev">🧬 本文缩写定义：<b>${escapeHtml(sourceText.trim())}</b> = ${escapeHtml(abbrevExpansion)}</div>` : "";
     pop.innerHTML = `
     <div class="pm-tr-head">
       <span class="pm-tr-title">🌐 划词翻译</span>
       <select class="pm-tr-lang-select">${optionsHtml}</select>
       <button type="button" class="pm-tr-close" title="关闭">✕</button>
     </div>
+    ${abbrevHtml}
     <div class="pm-tr-source">${escapeHtml(sourceText.slice(0, 220))}${sourceText.length > 220 ? "…" : ""}</div>
     <div class="pm-tr-result">⏳ 正在翻译...</div>
     <div class="pm-tr-dict" style="display:none;"></div>

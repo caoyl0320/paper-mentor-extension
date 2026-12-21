@@ -1,9 +1,12 @@
 import PptxGenJSImport from 'pptxgenjs';
 import type PptxGenJSType from 'pptxgenjs';
 import {
+  CorrespondingAuthorProfile,
   ExtractedPaper,
   LlmSettings,
   MechanismDiagramSpec,
+  PaperFigure,
+  PaperParagraph,
   ParagraphAnalysis,
   PptDeckSpec,
   PptLiteraturePoint,
@@ -15,6 +18,10 @@ import {
   extractKeySupplementaryFigures,
   isSupplementaryFigureLabel,
 } from './attachments';
+import {
+  fetchCorrespondingAuthorProfile,
+  generateAuthorMonogramSvgDataUrl,
+} from './authorProfile';
 import { renderMechanismCartoonSvg, svgToPngDataUrl } from './diagram';
 import { fetchRelatedBackgroundLiterature } from './literature';
 import { fetchImageAsDataUrl, streamLlmCompletion } from './llm';
@@ -355,6 +362,131 @@ interface Stage2BatchJsonResponse {
   }>;
 }
 
+export interface OrderedFigureEntry {
+  kind: "main_figure" | "supp_figure";
+  id: string;
+  label: string;
+  caption: string;
+  imageUrl?: string;
+  dataUrl?: string;
+  sourceTitle?: string;
+  linkedMainFigureLabel?: string;
+}
+
+/**
+ * Pure ordering helper for v0.5 dynamic PPT template:
+ * Every main figure is followed immediately by supplementary figures linked to it;
+ * any remaining unlinked supplementary figures follow after the last main figure.
+ * Guarantees 100% of extracted figures are included without omission.
+ */
+export function buildOrderedFigureSequence(
+  mainFigures: PaperFigure[],
+  suppFigures: ExtractedSuppFigure[],
+  paragraphs: PaperParagraph[] = [],
+): OrderedFigureEntry[] {
+  const normFig = (label?: string): string => {
+    const m = String(label || "").match(/fig(?:ure)?\.?\s*(\d+)/i);
+    return m ? "fig" + m[1] : "";
+  };
+
+  const inferLinked = (sf: ExtractedSuppFigure): string => {
+    if (sf.linkedMainFigureLabel) return normFig(sf.linkedMainFigureLabel);
+    const shortLabel = sf.label.replace(/\s+/g, "\\s+");
+    const re = new RegExp(shortLabel, "i");
+    for (const p of paragraphs) {
+      if (re.test(p.text || "")) {
+        const mm = p.text.match(/\bFig(?:ure)?\.?\s*(\d+)/i);
+        if (mm?.[1]) return "fig" + mm[1];
+      }
+    }
+    return "";
+  };
+
+  const buckets = new Map<string, ExtractedSuppFigure[]>();
+  const unlinked: ExtractedSuppFigure[] = [];
+  const mainKeys = new Set(mainFigures.map((m) => normFig(m.label || "Fig. " + m.number)));
+
+  for (const sf of suppFigures) {
+    const key = inferLinked(sf);
+    if (key && mainKeys.has(key)) {
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key)!.push(sf);
+    } else {
+      unlinked.push(sf);
+    }
+  }
+
+  const ordered: OrderedFigureEntry[] = [];
+  for (const mf of mainFigures) {
+    const key = normFig(mf.label || "Fig. " + mf.number);
+    ordered.push({
+      kind: "main_figure",
+      id: mf.id,
+      label: mf.label || "Fig. " + mf.number,
+      caption: mf.caption || mf.title || mf.label,
+      imageUrl: mf.highResUrl || mf.thumbUrl,
+    });
+    for (const sf of buckets.get(key) || []) {
+      ordered.push({
+        kind: "supp_figure",
+        id: sf.id,
+        label: sf.label,
+        caption: sf.caption || sf.label,
+        imageUrl: sf.imageUrl,
+        dataUrl: sf.dataUrl,
+        sourceTitle: sf.sourceTitle,
+        linkedMainFigureLabel: mf.label,
+      });
+    }
+  }
+
+  for (const sf of unlinked) {
+    ordered.push({
+      kind: "supp_figure",
+      id: sf.id,
+      label: sf.label,
+      caption: sf.caption || sf.label,
+      imageUrl: sf.imageUrl,
+      dataUrl: sf.dataUrl,
+      sourceTitle: sf.sourceTitle,
+      linkedMainFigureLabel: sf.linkedMainFigureLabel,
+    });
+  }
+
+  return ordered;
+}
+
+function safeJsonParse<T>(raw: string): T {
+  const s = raw.trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = fence?.[1]
+    ? fence[1].trim()
+    : (() => {
+        const start = s.indexOf("{");
+        const end = s.lastIndexOf("}");
+        return start >= 0 && end > start ? s.slice(start, end + 1) : s;
+      })();
+  return JSON.parse(body) as T;
+}
+
+function fallbackLegendPoints(caption: string): string[] {
+  const clean = String(caption || "").replace(/\s+/g, " ").trim();
+  if (!clean) return ["结合左侧高清图表与正文结果进行实验逻辑解读。"];
+  const sentences = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 18);
+  return sentences.slice(0, 4).map((s) => (s.length > 110 ? s.slice(0, 107) + "…" : s));
+}
+
+function clampList(arr: unknown, maxLen: number): string[] {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((x) => String(x || "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, maxLen);
+}
+
 export async function generateAcademicPptDeck(
   opts: GeneratePptOptions,
 ): Promise<PptDeckSpec> {
@@ -364,473 +496,284 @@ export async function generateAcademicPptDeck(
     overviewMarkdown,
     figures = {},
     attachmentsDigest,
-    theme = 'navy',
+    theme = "navy",
     tabId = null,
     signal,
     onProgress,
   } = opts;
+  const palette = PPT_THEMES[theme] || PPT_THEMES.navy;
 
-  onProgress?.('正在检索原文引文与 PubMed 关联背景文献...', 10);
-  const relatedLiterature = await fetchRelatedBackgroundLiterature(
-    paper,
-    overviewMarkdown,
-    signal,
-  );
+  onProgress?.("正在识别通讯作者履历、照片与全部主/附图...", 10);
+  const [relatedLiterature, authorProfile, suppFigures] = await Promise.all([
+    fetchRelatedBackgroundLiterature(paper, overviewMarkdown, signal).catch(() => []),
+    fetchCorrespondingAuthorProfile(paper, palette.accent, palette.primary),
+    extractKeySupplementaryFigures(paper, tabId, signal, 16).catch(() => []),
+  ]);
 
-  onProgress?.('正在梳理主图并筛选正文高频关联附图...', 22);
   const mainFigures = (paper.figures || []).filter(
     (f) => !isSupplementaryFigureLabel(f.label, f.caption),
   );
-  const suppFigures: ExtractedSuppFigure[] = await extractKeySupplementaryFigures(
-    paper,
-    tabId,
-    signal,
-    5,
+  const orderedFigures = buildOrderedFigureSequence(
+    mainFigures,
+    suppFigures,
+    paper.paragraphs || [],
   );
 
-  // Build Stage 1 LLM Call: Cover + Background Literature Synthesis + 2 Mechanism Cartoons + Design + Limitations
-  onProgress?.('AI 正在策划学术 PPT 逻辑骨架、背景文献综述与机制卡通图...', 35);
+  onProgress?.("AI 正在生成封面、通讯作者简介、内容总览四象限与致谢页...", 30);
 
-  const litBlock = relatedLiterature.length
-    ? relatedLiterature
-        .map(
-          (item, i) =>
-            `[LIT-${i + 1}] (${item.relevanceTag || item.source}) ${item.title} | ${item.journal || 'Journal'} (${item.year || 'N/A'}) | ${item.doi ? `DOI:${item.doi}` : item.url || ''}\n摘要/引文片段: ${item.abstractSnippet || item.title}`,
-        )
-        .join('\n\n')
-    : '（当前页面未检索到外部关联文献列表，请严格基于本文 Abstract 与 Introduction 进行背景总结，不得编造任何文献编号或虚构 DOI。）';
-
-  const overviewSummary = overviewMarkdown
-    ? `\n【已解析全局骨架导读】\n${overviewMarkdown.slice(0, 2200)}\n`
-    : '';
-
-  const stage1SystemPrompt = `你是一位在 Nature/Cell 顶刊组会汇报中极具水准的生命科学博导，擅长制作高级、简洁、逻辑严密、数据零编造的学术 Presentation PPT 与每页演讲稿。
-请输出严格合法的 JSON 对象（不要使用 markdown 代码块以外的多余文字）。
-
-关键约束：
-1. 每页 actionTitle 必须是一句有观点、高度凝练的中文结论句（14~26字），绝不能只写“背景”或“结果1”。
-2. 每页 bullets 最多 4 条，每条简明扼要（15~32字），保留精确英文基因名/通路名/关键数值。
-3. **绝对真实引用约束**：backgroundLiteratureSlide.literaturePoints 只能引用下方提供的真实文献 [LIT-1], [LIT-2]...（用 litIndex 指定 1-based 编号）。严禁自己编造任何参考文献、作者或 DOI！如果没有 [LIT-N]，literaturePoints 留空数组 []。
-4. 两张机制模式图（backgroundCartoonSlide 与 workingModelCartoonSlide）的 diagramSpec.stages 包含 3~4 个递增阶段，每个 stage 必须选择以下 glyph 之一：
-   "cell_membrane" | "nucleus" | "gene_dna" | "protein_complex" | "receptor_channel" | "mitochondria" | "vesicle_exosome" | "microbe_virus" | "small_molecule" | "pathway_arrow_cycle"
-   keyEntities 每阶段最多 3 个短词（<=16字符），outcomeBadge 4~10字。
-5. **每一页必须生成 speakerNotes（200~320字自然流利中文演讲口播备注）**：像你在组会上边翻页边口头讲解一样，包含承上启下过渡语、核心机制/数据阐释和提问亮点提示。`;
-
-  const stage1UserPrompt = `【目标论文原文上下文】
-${buildCondensedPaperContext(paper, 8800)}
-${overviewSummary}
-${attachmentsDigest ? `\n【审稿/附属材料补充信息】\n${attachmentsDigest.slice(0, 2000)}\n` : ''}
-【已真实抓取的相关背景文献池（仅限从中引用）】
-${litBlock}
-
-请生成以下 JSON Schema：
-{
-  "coverSubtitle": "中文副标题（研究核心定位与期刊年份）",
-  "coverTakeaway": "一句话概括本文突破（25~45字）",
-  "coverSpeakerNotes": "封面页200~300字演讲开场白备注",
-  "backgroundLiteratureSlide": {
-    "actionTitle": "背景文献综述结论式标题",
-    "subtitle": "从已知到未知：领域现状与尚未解决的关键科学痛点",
-    "bullets": ["核心背景痛点1", "痛点2", "本文切入点"],
-    "literaturePoints": [
-      { "litIndex": 1, "point": "该背景要点提炼(12~20字)", "evidenceSummary": "该文献揭示的支撑依据(20~42字)" }
-    ],
-    "highlightCallout": "领域知识缺口一句话总结",
-    "speakerNotes": "背景文献页200~320字口播备注"
-  },
-  "backgroundCartoonSlide": {
-    "actionTitle": "背景机制推演与本文核心科学假设",
-    "subtitle": "上游线索 -> 待解黑箱 -> 本文假设",
-    "bullets": ["假设要点1", "假设要点2"],
-    "diagramSpec": {
-      "diagramKind": "background_hypothesis",
-      "title": "背景脉络与待解科学问题模式图",
-      "subtitle": "基于既往文献构建的假说推演链条",
-      "stages": [
-        { "stepNumber": 1, "title": "阶段标题", "subtitle": "英文副标", "glyph": "cell_membrane", "keyEntities": ["Entity1", "Entity2"], "outcomeBadge": "已知基础" }
-      ],
-      "bottomTakeaway": "待验证的核心科学假说总结"
-    },
-    "speakerNotes": "背景卡通机制图200~320字口播备注"
-  },
-  "researchDesignSlide": {
-    "actionTitle": "多维度研究思路与核心实验设计",
-    "subtitle": "从表型筛选、分子机制到功能验证的闭环架构",
-    "bullets": ["研究体系/模型", "核心筛选或组学技术", "关键功能增益/缺失验证", "临床或体内转化验证"],
-    "highlightCallout": "研究策略逻辑亮点",
-    "speakerNotes": "研究设计页200~320字口播备注"
-  },
-  "workingModelCartoonSlide": {
-    "actionTitle": "本研究揭示的全新分子作用机制全景模型",
-    "subtitle": "Full Working Model",
-    "bullets": ["机制核心枢纽", "关键调控因果链与生物学表型重塑"],
-    "diagramSpec": {
-      "diagramKind": "final_working_model",
-      "title": "本研究作用机制模式图 (Working Model)",
-      "subtitle": "分子相互作用与下游信号通路因果链",
-      "stages": [
-        { "stepNumber": 1, "title": "触发/分子事件", "subtitle": "Molecular Event", "glyph": "protein_complex", "keyEntities": ["MolA", "MolB"], "outcomeBadge": "核心发现" }
-      ],
-      "bottomTakeaway": "全文工作模型总结论"
-    },
-    "speakerNotes": "机制全景图220~340字详细口播备注"
-  },
-  "limitationsSlide": {
-    "actionTitle": "研究局限性、审稿焦点与未来研究展望",
-    "subtitle": "批判性思考与组会 Q&A 应对建议",
-    "bullets": ["科学严谨性与关键验证亮点", "潜在局限性1", "潜在局限性2", "后续延展方向或转化潜力"],
-    "highlightCallout": "组会答辩高频提问预判",
-    "speakerNotes": "总结与局限性页200~320字收尾口播备注"
+  interface V5Stage1Resp {
+    coverSubtitle?: string;
+    coverSpeakerNotes?: string;
+    authorBioTitle?: string;
+    authorBioHighlights?: string[];
+    authorSpeakerNotes?: string;
+    overviewTitle?: string;
+    overviewQuadrants?: {
+      progress?: string[];
+      conclusions?: string[];
+      methods?: string[];
+      limitations?: string[];
+    };
+    overviewSpeakerNotes?: string;
+    closingPrompts?: string[];
+    closingSpeakerNotes?: string;
   }
-}`;
 
-  const stage1Raw = await streamLlmCompletion({
-    settings,
-    messages: [
-      { role: 'system', content: stage1SystemPrompt },
-      { role: 'user', content: stage1UserPrompt },
-    ],
-    jsonMode: true,
-    temperature: 0.25,
-    signal,
+  let s1: V5Stage1Resp = {};
+  try {
+    const rawS1 = await streamLlmCompletion({
+      settings,
+      signal,
+      temperature: 0.25,
+      jsonMode: true,
+      messages: [
+        {
+          role: "system",
+          content: `你是资深生命科学顶刊组会导师。请严格基于真实论文与作者数据输出合法 JSON（不要多余文字）：
+{
+  "coverSubtitle": "一句凝练中文副标题（16-28字）",
+  "coverSpeakerNotes": "第1页开场白话术（120-200字）",
+  "authorBioTitle": "通讯作者简介页标题（如：通讯作者及课题组研究方向）",
+  "authorBioHighlights": ["精炼中文履历要点1（绝不编造未给出的经历）", "要点2", "要点3"],
+  "authorSpeakerNotes": "第2页介绍通讯作者与研究背景的口述话术（120-200字）",
+  "overviewTitle": "第3页内容总览标题（凝练总结本研究定位）",
+  "overviewQuadrants": {
+    "progress": ["当前领域研究进展/痛点1", "要点2", "要点3"],
+    "conclusions": ["本文核心结论1", "要点2", "要点3"],
+    "methods": ["主要研究方法与技术1", "要点2", "要点3"],
+    "limitations": ["本文局限性/未解问题1", "要点2"]
+  },
+  "overviewSpeakerNotes": "第3页串讲研究进展、方法、结论与局限的讲稿（180-260字）",
+  "closingPrompts": ["延伸讨论问题1", "延伸讨论问题2", "延伸讨论问题3"],
+  "closingSpeakerNotes": "最后一页致谢与引导提问话术（100-160字）"
+}`,
+        },
+        {
+          role: "user",
+          content: `【论文原文】\n${buildCondensedPaperContext(paper, 8500)}\n${overviewMarkdown ? "\n【已解析导读】\n" + overviewMarkdown.slice(0, 1800) : ""}\n${attachmentsDigest ? "\n【附属材料摘要】\n" + attachmentsDigest.slice(0, 1200) : ""}\n\n【已采集的通讯作者真实信息】\n姓名: ${authorProfile.name}\n机构: ${authorProfile.affiliation || "未知"}\nh-index: ${authorProfile.hIndex ?? "未知"} | 被引: ${authorProfile.citedByCount ?? "未知"}\n方向: ${authorProfile.researchTopics.join(", ") || "未知"}\n履历原文: ${authorProfile.bioHighlights.join(" | ")}`,
+        },
+      ],
+    });
+    s1 = safeJsonParse<V5Stage1Resp>(rawS1);
+  } catch {
+    s1 = {};
+  }
+
+  const finalAuthorProfile: CorrespondingAuthorProfile = {
+    ...authorProfile,
+    bioHighlights:
+      clampList(s1.authorBioHighlights, 5).length > 0
+        ? clampList(s1.authorBioHighlights, 5)
+        : authorProfile.bioHighlights,
+    photoDataUrl:
+      authorProfile.photoDataUrl ||
+      generateAuthorMonogramSvgDataUrl(authorProfile.name, palette.accent, palette.primary),
+  };
+
+  const slides: PptSlideSpec[] = [];
+  let slideIdx = 1;
+
+  slides.push({
+    slideId: "slide-cover",
+    slideIndex: slideIdx++,
+    kind: "cover",
+    sectionTag: `${paper.journal || "顶刊文献"} · ${paper.publishedDate || new Date().getFullYear()}`,
+    actionTitle: paper.title || "PaperMentor 学术汇报",
+    subtitle: s1.coverSubtitle || "英文顶刊深度精读与全图表组会汇报",
+    bullets: [
+      paper.authors?.length
+        ? `作者：${paper.authors.slice(0, 6).join(", ")}${paper.authors.length > 6 ? " et al." : ""}`
+        : "",
+      paper.doi ? `DOI: ${paper.doi}` : "",
+    ].filter(Boolean),
+    speakerNotes:
+      s1.coverSpeakerNotes ||
+      `各位老师、同学好！今天和大家分享发表在 ${paper.journal || "该期刊"} 上的最新研究《${paper.title}》。接下来我将从通讯作者背景、研究进展与核心结论、全部主图和附图逐页解析以及局限性讨论几个部分展开汇报。`,
   });
 
-  const s1 = safeParseJsonObject<Stage1JsonResponse>(stage1Raw);
+  slides.push({
+    slideId: "slide-author",
+    slideIndex: slideIdx++,
+    kind: "author_background",
+    sectionTag: "背景介绍 · 通讯作者简介",
+    actionTitle: s1.authorBioTitle || `通讯作者：${finalAuthorProfile.name}`,
+    subtitle: finalAuthorProfile.affiliation || paper.journal || "研究团队背景",
+    bullets: finalAuthorProfile.bioHighlights,
+    authorProfile: finalAuthorProfile,
+    speakerNotes:
+      s1.authorSpeakerNotes ||
+      `首先介绍一下本篇论文的通讯作者 ${finalAuthorProfile.name}${finalAuthorProfile.affiliation ? "（" + finalAuthorProfile.affiliation + "）" : ""}。页面右侧展示了团队主要研究方向与可点击学术履历链接，方便大家会后进一步查阅该课题组的系列工作。`,
+  });
 
-  // Build Stage 2 Batched Calls for ALL Main Figures + Key Supplementary Figures (max 5 per batch)
-  interface FigBatchInput {
-    id: string;
-    kind: 'main_figure' | 'supp_figure';
-    label: string;
-    caption: string;
-    imageUrl?: string;
-    dataUrl?: string;
-    suppSourceTitle?: string;
-    cachedExplanation?: string;
-    mentions: string;
-  }
+  const q = s1.overviewQuadrants || {};
+  const overviewQuadrants = {
+    progress:
+      clampList(q.progress, 4).length > 0
+        ? clampList(q.progress, 4)
+        : ["基于本文 Introduction 总结当前领域进展与关键科学问题。"],
+    conclusions:
+      clampList(q.conclusions, 4).length > 0
+        ? clampList(q.conclusions, 4)
+        : ["请结合后续各主图页面查看定量证据支撑的核心结论。"],
+    methods:
+      clampList(q.methods, 4).length > 0
+        ? clampList(q.methods, 4)
+        : ["详细实验方法、试剂与可执行步骤可参见插件「方法拆解」页签。"],
+    limitations:
+      clampList(q.limitations, 3).length > 0
+        ? clampList(q.limitations, 3)
+        : ["需关注实验体系的生理相关性与跨模型外推验证。"],
+  };
 
-  const allFigureInputs: FigBatchInput[] = [
-    ...mainFigures.map((fig) => ({
-      id: fig.id,
-      kind: 'main_figure' as const,
-      label: fig.label,
-      caption: fig.caption,
-      imageUrl: fig.highResUrl || fig.thumbUrl,
-      cachedExplanation: figures[fig.id],
-      mentions: collectFigureParagraphMentions(paper, fig.label),
-    })),
-    ...suppFigures.map((sf) => ({
-      id: sf.id,
-      kind: 'supp_figure' as const,
-      label: sf.label,
-      caption: sf.caption,
-      imageUrl: sf.imageUrl,
-      dataUrl: sf.dataUrl,
-      suppSourceTitle: sf.sourceTitle,
-      mentions: collectFigureParagraphMentions(paper, sf.label),
-    })),
-  ];
+  slides.push({
+    slideId: "slide-overview",
+    slideIndex: slideIdx++,
+    kind: "paper_overview",
+    sectionTag: "论文内容分享 · 全文逻辑总览",
+    actionTitle: s1.overviewTitle || "领域进展、核心结论、技术路线与研究局限",
+    subtitle: "一页掌握整篇论文的科研定位与方法框架",
+    bullets: overviewQuadrants.conclusions,
+    overviewQuadrants,
+    speakerNotes:
+      s1.overviewSpeakerNotes ||
+      "正式进入图表前，先用这一页快速梳理全文四大核心维度：左上角是领域现有进展与痛点，右上角是本文取得的核心结论，左下角列出本文关键技术路线，右下角则是作者及我们视角下的局限性。下面我们按主图与对应附图的顺序逐张拆解。",
+  });
 
-  const figureBatches = chunkArray(allFigureInputs, 5);
-  const generatedFigureSlides = new Map<
-    string,
-    NonNullable<Stage2BatchJsonResponse['slides']>[number]
-  >();
-
-  const overviewHintText = (overviewMarkdown || '').slice(0, 350) || paper.abstractText.slice(0, 350);
-
-  for (let bIdx = 0; bIdx < figureBatches.length; bIdx++) {
-    if (signal?.aborted) break;
-    const batch = figureBatches[bIdx];
-    const pct = Math.min(90, 56 + Math.round(((bIdx + 1) / Math.max(1, figureBatches.length)) * 32));
+  const batchSize = 3;
+  for (let i = 0; i < orderedFigures.length; i += batchSize) {
+    const chunk = orderedFigures.slice(i, i + batchSize);
+    const pct = Math.min(92, Math.round(45 + ((i + chunk.length) / Math.max(1, orderedFigures.length)) * 45));
     onProgress?.(
-      `AI 正在提炼第 ${bIdx + 1}/${figureBatches.length} 批图表亮点（共 ${allFigureInputs.length} 张主/附图）...`,
+      `正在制作图表页 ${i + 1}-${i + chunk.length} / ${orderedFigures.length}（含 Legend 总结与口述话术）...`,
       pct,
     );
 
-    const figBatchPrompt = batch
-      .map(
-        (item, idx) => `### 图表 ${idx + 1} (figureId: "${item.id}")
-- 类型: ${item.kind === 'main_figure' ? '主图 (Main Figure)' : `重要附图 (Supplementary / Extended Data · ${item.suppSourceTitle || ''})`}
-- 标签: ${item.label}
-- 图注 Caption: ${item.caption.slice(0, 750)}
-${item.cachedExplanation ? `- 已有图表精讲摘要:\n${item.cachedExplanation.slice(0, 550)}` : ''}
-${item.mentions ? `- 正文引用上下文:\n${item.mentions}` : ''}`,
-      )
-      .join('\n\n');
+    const chunkPrompt = chunk
+      .map((item) => {
+        const preBreakdown = figures[item.id] ? `\n已有AI精讲：${figures[item.id].slice(0, 700)}` : "";
+        return `[FIG_ID: ${item.id}] | 类型: ${item.kind === "main_figure" ? "主图" : "附图"} | 标签: ${item.label}${item.linkedMainFigureLabel ? " (关联主图: " + item.linkedMainFigureLabel + ")" : ""}\n图注 Legend: ${item.caption.slice(0, 1400)}${preBreakdown}`;
+      })
+      .join("\n\n---\n\n");
 
+    let parsedChunk: Stage2BatchJsonResponse["slides"] = [];
     try {
-      const batchRaw = await streamLlmCompletion({
+      const rawChunk = await streamLlmCompletion({
         settings,
+        signal,
+        temperature: 0.2,
+        jsonMode: true,
         messages: [
           {
-            role: 'system',
-            content: `你是生命科学顶刊组会汇报专家。请为提供的每张图表分别生成一页结构严谨、结论准确无误的 PPT 页面规格（严禁遗漏任何 figureId，严禁编造原文不存在的统计学数值或对照条件）。
-输出合法 JSON:
+            role: "system",
+            content: `你是顶刊组会PPT策划专家。请为提供的每张 Figure（主图或附图）制作一页 PPT 的右侧 Legend 总结与演讲备注。
+只输出严格 JSON：
 {
   "slides": [
     {
-      "figureId": "与输入一致的 figureId",
-      "sectionTag": "例如 核心结果 · Fig. 1 或 关键验证 · Extended Data Fig. 2",
-      "actionTitle": "一句高度凝练的结论句(14~26字)",
-      "subtitle": "实验体系与关键对照组说明(12~26字)",
-      "bullets": ["子图关键发现1(16~34字)", "定量变化与统计显著性2", "直接推导的机制结论3"],
-      "highlightCallout": "本图 Take-home Message (16~32字)",
-      "speakerNotes": "200~320字自然连贯中文演讲备注：讲清为什么要做这组实验 -> 怎么看懂子图坐标和组间差异 -> 得出什么承上启下的结论"
+      "figureId": "与输入 FIG_ID 完全一致",
+      "actionTitle": "14-26字中文结论式标题（点出这张图证明了什么）",
+      "bullets": ["子图/Legend 核心要点1（保留 a/b/c 与精确数值）", "要点2", "要点3", "要点4"],
+      "highlightCallout": "一句话核心结论（<=34字）",
+      "speakerNotes": "【讲解思路】先说明实验目的 -> 按子图依次读出对照、坐标与趋势 -> 最后落到本图结论。\n【口述话术】180-280字自然流利中文讲稿。"
     }
   ]
 }`,
           },
           {
-            role: 'user',
-            content: `论文标题: ${paper.title}\n研究背景与问题概览: ${overviewHintText}\n\n请为以下图表生成 PPT 页面：\n\n${figBatchPrompt}`,
+            role: "user",
+            content: `论文标题：${paper.title}\n\n请处理以下 ${chunk.length} 张图表：\n\n${chunkPrompt}`,
           },
         ],
-        jsonMode: true,
-        temperature: 0.25,
-        signal,
       });
-
-      const parsedBatch = safeParseJsonObject<Stage2BatchJsonResponse>(batchRaw);
-      for (const s of parsedBatch?.slides || []) {
-        if (s?.figureId) generatedFigureSlides.set(s.figureId, s);
-      }
+      const parsedObj = safeJsonParse<Stage2BatchJsonResponse>(rawChunk);
+      if (Array.isArray(parsedObj?.slides)) parsedChunk = parsedObj.slides;
     } catch {
-      // Non-fatal: fallback builder below handles any missing item cleanly
+      parsedChunk = [];
     }
-  }
 
-  onProgress?.('正在装配幻灯片预览与高质量矢量机制图...', 95);
+    for (const figItem of chunk) {
+      const ai = parsedChunk?.find((c) => c?.figureId === figItem.id) || {};
+      const legendPts =
+        clampList(ai.bullets, 5).length > 0
+          ? clampList(ai.bullets, 5)
+          : fallbackLegendPoints(figItem.caption);
 
-  const slides: PptSlideSpec[] = [];
-  let slideIdx = 1;
-
-  const fallbackLeadSummary =
-    s1.coverTakeaway ||
-    paper.abstractText.slice(0, 120) ||
-    '围绕关键分子靶点与生理表型揭示全新调控机理。';
-
-  // 1. Cover
-  slides.push({
-    slideId: 'slide-cover',
-    slideIndex: slideIdx++,
-    kind: 'cover',
-    sectionTag: '学术精读组会汇报',
-    actionTitle: paper.title || '学术论文汇报',
-    subtitle:
-      s1.coverSubtitle ||
-      `${paper.journal || '顶刊文献'} ${paper.publishedDate ? `· ${paper.publishedDate}` : ''}`.trim(),
-    bullets: [
-      fallbackLeadSummary,
-      ...(paper.authors.length ? [`作者团队：${paper.authors.slice(0, 4).join(', ')}${paper.authors.length > 4 ? ' et al.' : ''}`] : []),
-      ...(paper.doi ? [`DOI: ${paper.doi}`] : []),
-    ],
-    highlightCallout: s1.coverTakeaway || '',
-    speakerNotes:
-      s1.coverSpeakerNotes ||
-      `各位老师、同学大家好，今天我为大家汇报发表在 ${paper.journal || '本期刊'} 上的研究文章《${paper.title}》。接下来我将从研究背景与相关文献脉络、核心科学假设、主要实验证据链以及作用机制模型四个方面展开分享。`,
-  });
-
-  // 2. Background Literature Synthesis (Strictly grounded in real retrieved items!)
-  const rawLitPts = s1.backgroundLiteratureSlide?.literaturePoints || [];
-  const groundedLitPoints: PptLiteraturePoint[] = [];
-  for (const pt of rawLitPts) {
-    const idx = Number(pt?.litIndex);
-    if (!Number.isFinite(idx) || idx < 1 || idx > relatedLiterature.length) continue;
-    const item = relatedLiterature[idx - 1];
-    const citeShort = `${item.journal || (item.source === 'paper_ref' ? 'Ref' : 'PubMed')}${item.year ? ` (${item.year})` : ''}`;
-    groundedLitPoints.push({
-      point: String(pt.point || item.title.slice(0, 36)).trim(),
-      evidenceSummary: String(pt.evidenceSummary || item.abstractSnippet || item.title).slice(0, 110),
-      citationLabel: `[LIT-${idx}] ${citeShort}`,
-      doiOrUrl: item.doi ? `https://doi.org/${item.doi}` : item.url,
-    });
-    if (groundedLitPoints.length >= 4) break;
-  }
-  if (groundedLitPoints.length === 0 && relatedLiterature.length > 0) {
-    for (let i = 0; i < Math.min(4, relatedLiterature.length); i++) {
-      const item = relatedLiterature[i];
-      groundedLitPoints.push({
-        point: item.title.slice(0, 48),
-        evidenceSummary: (item.abstractSnippet || item.relevanceTag || '相关背景支持文献').slice(0, 95),
-        citationLabel: `[LIT-${i + 1}] ${item.journal || 'Ref'}${item.year ? ` (${item.year})` : ''}`,
-        doiOrUrl: item.doi ? `https://doi.org/${item.doi}` : item.url,
+      slides.push({
+        slideId: `slide-fig-${figItem.id}-${slideIdx}`,
+        slideIndex: slideIdx++,
+        kind: figItem.kind,
+        sectionTag:
+          figItem.kind === "main_figure"
+            ? `核心结果 · 主图 ${figItem.label}`
+            : `补充证据 · ${figItem.linkedMainFigureLabel ? figItem.linkedMainFigureLabel + " 关联附图" : "附图"} ${figItem.label}`,
+        actionTitle: ai.actionTitle || `${figItem.label} 核心实验结果与图注解析`,
+        bullets: legendPts,
+        legendSummaryPoints: legendPts,
+        highlightCallout: ai.highlightCallout || `围绕 ${figItem.label} 验证该实验模块的关键结论。`,
+        figureId: figItem.id,
+        figureLabel: figItem.label,
+        figureImageUrl: figItem.imageUrl,
+        figureDataUrl: figItem.dataUrl,
+        suppSourceTitle: figItem.sourceTitle,
+        linkedMainFigureLabel: figItem.linkedMainFigureLabel,
+        speakerNotes:
+          ai.speakerNotes ||
+          `【讲解思路】先介绍 ${figItem.label} 回答什么科学问题，再按子图顺序指出实验组/对照组与趋势变化，最后概括核心结论。\n【原文图注参考】${figItem.caption.slice(0, 320)}`,
       });
     }
   }
 
   slides.push({
-    slideId: 'slide-bg-lit',
+    slideId: "slide-closing-qa",
     slideIndex: slideIdx++,
-    kind: 'background_literature',
-    sectionTag: '研究背景 · 相关文献综述',
-    actionTitle:
-      s1.backgroundLiteratureSlide?.actionTitle || '领域研究现状与亟待突破的核心科学痛点',
-    subtitle:
-      s1.backgroundLiteratureSlide?.subtitle || '综合本文引言引文与 PubMed 关联文献',
-    bullets: clampBullets(s1.backgroundLiteratureSlide?.bullets, 4).length
-      ? clampBullets(s1.backgroundLiteratureSlide?.bullets, 4)
-      : [
-          '既往研究已初步揭示相关表型，但精细分子机制尚未完全阐明。',
-          '核心科学问题：调控因果链中的关键枢纽分子及作用方式是什么？',
-        ],
-    literaturePoints: groundedLitPoints,
-    highlightCallout:
-      s1.backgroundLiteratureSlide?.highlightCallout ||
-      '前期研究留下的因果断层正是本研究切入的突破口。',
+    kind: "closing_qa",
+    sectionTag: "致谢与交流 · Q&A",
+    actionTitle: "感谢聆听 · 欢迎提问与讨论",
+    subtitle: `${paper.title || ""}${paper.doi ? " · DOI: " + paper.doi : ""}`,
+    bullets:
+      clampList(s1.closingPrompts, 3).length > 0
+        ? clampList(s1.closingPrompts, 3)
+        : [
+            "本研究核心发现是否适用于更广泛的生理/病理模型？",
+            "关键对照实验是否存在潜在替代解释？",
+            "对我们课题组后续实验设计有哪些直接借鉴意义？",
+          ],
     speakerNotes:
-      s1.backgroundLiteratureSlide?.speakerNotes ||
-      `在正式进入本文实验之前，我们先结合原文引言引文与 PubMed 检索到的关联文献梳理一下领域背景。现有研究虽然确立了宏观表型关联，但在微观分子因果机制层面仍存在关键盲区，这也直接引出了作者接下来要回答的核心科学问题。`,
-  });
-
-  // 3. Background Hypothesis Cartoon
-  slides.push({
-    slideId: 'slide-bg-cartoon',
-    slideIndex: slideIdx++,
-    kind: 'background_cartoon',
-    sectionTag: '科学假设 · 机制推演模式图',
-    actionTitle:
-      s1.backgroundCartoonSlide?.actionTitle || '基于前期证据链构建的核心科学假设',
-    subtitle: s1.backgroundCartoonSlide?.subtitle || '已知信号 -> 关键盲区 -> 研究假说',
-    bullets: clampBullets(s1.backgroundCartoonSlide?.bullets, 3),
-    diagramSpec: sanitizeDiagramSpec(
-      s1.backgroundCartoonSlide?.diagramSpec,
-      'background_hypothesis',
-      '研究背景与科学假说机制示意图',
-    ),
-    speakerNotes:
-      s1.backgroundCartoonSlide?.speakerNotes ||
-      `这张概念示意卡通图浓缩了作者在课题起点处的逻辑推演：从左侧既有的上游背景信号出发，经过中间尚未解析的分子调控环节，最终假设该关键轴驱动了右侧观察到的核心生物学表型。`,
-  });
-
-  // 4. Research Design
-  slides.push({
-    slideId: 'slide-design',
-    slideIndex: slideIdx++,
-    kind: 'research_design',
-    sectionTag: '研究思路 · 实验体系与技术路线',
-    actionTitle: s1.researchDesignSlide?.actionTitle || '递进式实验体系验证完整因果链',
-    subtitle: s1.researchDesignSlide?.subtitle || '多层次模型与组学/生化手段整合',
-    bullets: clampBullets(s1.researchDesignSlide?.bullets, 4).length
-      ? clampBullets(s1.researchDesignSlide?.bullets, 4)
-      : ['多组学/筛选发现核心分子靶点', '生化互作与机制通路解析', '体内外功能缺失与回复验证'],
-    highlightCallout:
-      s1.researchDesignSlide?.highlightCallout || '研究路线兼具相关性、充分性与必要性三重证据保障。',
-    speakerNotes:
-      s1.researchDesignSlide?.speakerNotes ||
-      `为了检验上述假说，作者设计了一套层层递进的实验路线：首先利用高通量手段锁定关键分子，随后在体外和体内模型中结合功能缺失与增益实验，一步步排除混杂因素并确认因果关系。`,
-  });
-
-  // 5. ALL Main Figures + Key Supplementary Figures
-  for (const figInput of allFigureInputs) {
-    const gen = generatedFigureSlides.get(figInput.id);
-    const cached = figInput.cachedExplanation || '';
-    const isMain = figInput.kind === 'main_figure';
-
-    const cachedLines = cached
-      ? cached
-          .split(/\n+/)
-          .map((l) => l.replace(/^[-*#\d.)\s]+/, '').trim())
-          .filter((l) => l.length > 8)
-          .slice(0, 4)
-      : [];
-
-    const fallbackBullets = cachedLines.length
-      ? cachedLines
-      : [
-          `展示 ${figInput.label} 关键实验结果与对照设置`,
-          figInput.caption.slice(0, 120) || '请对照左侧原图坐标与组间趋势解读。',
-        ];
-
-    slides.push({
-      slideId: `slide-${figInput.id}`,
-      slideIndex: slideIdx++,
-      kind: figInput.kind,
-      sectionTag:
-        gen?.sectionTag ||
-        (isMain ? `核心主图 · ${figInput.label}` : `关键附图 · ${figInput.label}`),
-      actionTitle:
-        gen?.actionTitle ||
-        `${figInput.label}：关键实验验证与核心结果`,
-      subtitle:
-        gen?.subtitle ||
-        (figInput.suppSourceTitle ? `来源：${figInput.suppSourceTitle}` : figInput.label),
-      bullets: clampBullets(gen?.bullets, 4).length
-        ? clampBullets(gen?.bullets, 4)
-        : fallbackBullets,
-      highlightCallout:
-        gen?.highlightCallout ||
-        `${figInput.label} 为全文核心机制提供了关键实验支撑。`,
-      figureId: figInput.id,
-      figureLabel: figInput.label,
-      figureImageUrl: figInput.imageUrl,
-      figureDataUrl: figInput.dataUrl,
-      suppSourceTitle: figInput.suppSourceTitle,
-      speakerNotes:
-        gen?.speakerNotes ||
-        (cached ? cached.slice(0, 300) : '') ||
-        `这一页我们看 ${figInput.label}。${figInput.caption.slice(0, 220)}。请大家重点关注图中各实验组与对照组的定量变化趋势，这直接支撑了该部分的核心结论。`,
-    });
-  }
-
-  // 6. Final Working Model Cartoon
-  slides.push({
-    slideId: 'slide-working-model',
-    slideIndex: slideIdx++,
-    kind: 'working_model_cartoon',
-    sectionTag: '机制总结 · Working Model',
-    actionTitle:
-      s1.workingModelCartoonSlide?.actionTitle || '本研究最终确立的分子调控工作模型',
-    subtitle: s1.workingModelCartoonSlide?.subtitle || '全文所有关键证据的机制闭环汇总',
-    bullets: clampBullets(s1.workingModelCartoonSlide?.bullets, 3),
-    diagramSpec: sanitizeDiagramSpec(
-      s1.workingModelCartoonSlide?.diagramSpec,
-      'final_working_model',
-      '核心作用机制全景模式图 (Working Model)',
-    ),
-    speakerNotes:
-      s1.workingModelCartoonSlide?.speakerNotes ||
-      `汇总前面所有主图和重要附图的证据，我们用这张 Working Model 机制图总结全文核心贡献：清晰串起上游触发因素、核心分子事件与下游生物学表型改变，形成了完整的科学逻辑闭环。`,
-  });
-
-  // 7. Limitations & Future Q&A
-  slides.push({
-    slideId: 'slide-limitations',
-    slideIndex: slideIdx++,
-    kind: 'limitations_future',
-    sectionTag: '总结与讨论 · 局限性与展望',
-    actionTitle:
-      s1.limitationsSlide?.actionTitle || '研究亮点总结、实验局限性及未来延展方向',
-    subtitle: s1.limitationsSlide?.subtitle || '批判性评估与组会 Q&A 备考要点',
-    bullets: clampBullets(s1.limitationsSlide?.bullets, 4).length
-      ? clampBullets(s1.limitationsSlide?.bullets, 4)
-      : [
-          '多维度证实核心通路因果性，实验设计互为印证。',
-          '潜在后续课题：探索更大样本队列外推性及靶向干预转化窗口。',
-        ],
-    highlightCallout:
-      s1.limitationsSlide?.highlightCallout ||
-      '组会高频追问方向：生理相关性、脱靶特异性验证及跨物种保守性。',
-    speakerNotes:
-      s1.limitationsSlide?.speakerNotes ||
-      `最后，我们来客观评价一下这篇工作的学术贡献与潜在局限性。整体而言机制证据扎实，但在模型外推性与转化条件上仍有值得进一步深挖的问题。汇报到此结束，欢迎各位老师和同学批评指正并提问交流！`,
+      s1.closingSpeakerNotes ||
+      `以上就是《${paper.title}》全部主图、附图及核心逻辑的分享内容。非常感谢各位老师和同学的耐心聆听，接下来欢迎大家提出问题与建议，我们一起探讨交流！`,
   });
 
   const totalWordCount = slides.reduce(
     (sum, s) =>
-      sum +
-      s.actionTitle.length +
-      s.bullets.join('').length +
-      (s.speakerNotes || '').length,
+      sum + s.actionTitle.length + s.bullets.join("").length + (s.speakerNotes || "").length,
     0,
   );
 
-  onProgress?.('学术 PPT 生成完毕！', 100);
+  onProgress?.(`动态学术 PPT 生成完毕（共 ${slides.length} 页，覆盖全部 ${orderedFigures.length} 张图）！`, 100);
 
   return {
-    deckTitle: paper.title || 'PaperMentor 学术汇报',
-    subtitle: `${paper.journal || '学术文献'} · 共 ${slides.length} 页（含全主图、核心附图、背景文献综述与机制卡通图）`,
+    deckTitle: paper.title || "PaperMentor 学术汇报",
+    subtitle: `${paper.journal || "学术文献"} · 共 ${slides.length} 页（含通讯作者页、内容总览、${mainFigures.length} 主图 + ${suppFigures.length} 附图）`,
     theme,
     generatedAt: Date.now(),
     relatedLiterature,
@@ -1078,7 +1021,7 @@ export async function buildPptxBinary(
   const pptx = new PptxGenCtor();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.title = deck.deckTitle || 'PaperMentor Academic Deck';
-  pptx.subject = deck.subtitle || 'Generated by PaperMentor v0.4';
+  pptx.subject = deck.subtitle || 'Generated by PaperMentor v0.5';
   pptx.author = 'PaperMentor AI';
 
   const totalSlides = deck.slides.length;
@@ -1107,7 +1050,7 @@ export async function buildPptxBinary(
         fill: { color: palette.softBg },
         line: { color: palette.accent, pt: 1 },
       });
-      slide.addText('PaperMentor v0.4 · 学术精读PPT', {
+      slide.addText('PaperMentor v0.5 · 学术汇报PPT', {
         x: 0.96,
         y: 0.87,
         w: 2.63,
@@ -1174,6 +1117,383 @@ export async function buildPptxBinary(
     }
 
     addHeaderFooterChrome(slide, pptx, palette, s, totalSlides, paperTitle);
+
+    if (s.kind === 'author_background') {
+      const ap = s.authorProfile;
+      // Left profile card
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 0.55,
+        y: 1.5,
+        w: 3.7,
+        h: 5.35,
+        rectRadius: 0.16,
+        fill: { color: palette.cardBg },
+        line: { color: palette.border, pt: 1.2 },
+      });
+
+      const avatarSrc = ap?.photoDataUrl || '';
+      let placedAvatar = false;
+      if (avatarSrc) {
+        try {
+          if (avatarSrc.startsWith('data:image/svg+xml') && typeof document !== 'undefined') {
+            const svgText = decodeURIComponent(avatarSrc.split(',')[1] || '');
+            const pngUrl = await svgToPngDataUrl(svgText, 360, 360);
+            if (pngUrl) {
+              slide.addImage({ data: pngUrl, x: 1.35, y: 1.85, w: 2.1, h: 2.1 });
+              placedAvatar = true;
+            }
+          } else if (avatarSrc.startsWith('data:image/png') || avatarSrc.startsWith('data:image/jpeg')) {
+            slide.addImage({ data: avatarSrc, x: 1.35, y: 1.85, w: 2.1, h: 2.1, rounding: true });
+            placedAvatar = true;
+          } else if (typeof document !== 'undefined') {
+            const norm = await normalizeImageToPngDataUrl(avatarSrc);
+            if (norm) {
+              const r = computeContainRect(norm.width, norm.height, 1.35, 1.85, 2.1, 2.1);
+              slide.addImage({ data: norm.dataUrl, x: r.x, y: r.y, w: r.w, h: r.h, rounding: true });
+              placedAvatar = true;
+            }
+          }
+        } catch {
+          placedAvatar = false;
+        }
+      }
+
+      if (!placedAvatar) {
+        slide.addShape(pptx.ShapeType.ellipse, {
+          x: 1.45,
+          y: 1.9,
+          w: 1.9,
+          h: 1.9,
+          fill: { color: palette.primary },
+          line: { color: palette.accent, pt: 2 },
+        });
+        const initials = (ap?.name || 'PI')
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('');
+        slide.addText(initials || 'PI', {
+          x: 1.45,
+          y: 1.9,
+          w: 1.9,
+          h: 1.9,
+          align: 'center',
+          valign: 'middle',
+          fontSize: 38,
+          bold: true,
+          color: 'FFFFFF',
+          fontFace: 'Segoe UI',
+        });
+      }
+
+      slide.addText(ap?.name || 'Corresponding Author', {
+        x: 0.72,
+        y: 4.18,
+        w: 3.36,
+        h: 0.48,
+        align: 'center',
+        fontSize: 16,
+        bold: true,
+        color: palette.primary,
+        fontFace: 'Microsoft YaHei',
+      });
+      if (ap?.affiliation) {
+        slide.addText(ap.affiliation, {
+          x: 0.75,
+          y: 4.68,
+          w: 3.3,
+          h: 0.65,
+          align: 'center',
+          fontSize: 11,
+          color: palette.textMuted,
+          fontFace: 'Microsoft YaHei',
+        });
+      }
+      const statLine = [
+        ap?.hIndex !== undefined ? `h-index: ${ap.hIndex}` : '',
+        ap?.citedByCount !== undefined ? `被引: ${ap.citedByCount}` : '',
+        ap?.worksCount !== undefined ? `论著: ${ap.worksCount}` : '',
+      ]
+        .filter(Boolean)
+        .join('  |  ');
+      if (statLine) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: 0.8,
+          y: 5.42,
+          w: 3.2,
+          h: 0.42,
+          rectRadius: 0.12,
+          fill: { color: palette.softBg },
+          line: { color: palette.accent, pt: 0.8 },
+        });
+        slide.addText(statLine, {
+          x: 0.84,
+          y: 5.44,
+          w: 3.12,
+          h: 0.38,
+          align: 'center',
+          valign: 'middle',
+          fontSize: 9.5,
+          bold: true,
+          color: palette.primary,
+          fontFace: 'Microsoft YaHei',
+        });
+      }
+      if (ap?.email) {
+        slide.addText(`邮箱：${ap.email}`, {
+          x: 0.72,
+          y: 6.02,
+          w: 3.36,
+          h: 0.35,
+          align: 'center',
+          fontSize: 9.5,
+          color: palette.textMuted,
+          fontFace: 'Microsoft YaHei',
+        });
+      }
+
+      // Right bio highlights card
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 4.5,
+        y: 1.5,
+        w: 8.28,
+        h: 3.55,
+        rectRadius: 0.16,
+        fill: { color: palette.cardBg },
+        line: { color: palette.border, pt: 1.2 },
+      });
+      slide.addText('学术履历与研究方向', {
+        x: 4.78,
+        y: 1.68,
+        w: 7.7,
+        h: 0.36,
+        fontSize: 13.5,
+        bold: true,
+        color: palette.primary,
+        fontFace: 'Microsoft YaHei',
+      });
+      const bioLines = (ap?.bioHighlights?.length ? ap.bioHighlights : s.bullets).slice(0, 5);
+      slide.addText(
+        bioLines.map((b) => ({
+          text: `${b}\n`,
+          options: { bullet: { code: '2022' }, breakLine: true, fontSize: 12, color: palette.textDark },
+        })),
+        {
+          x: 4.82,
+          y: 2.12,
+          w: 7.65,
+          h: 2.15,
+          valign: 'top',
+          paraSpaceAfter: 8,
+          fontFace: 'Microsoft YaHei',
+        },
+      );
+      if (ap?.researchTopics?.length) {
+        slide.addText(`核心研究方向：${ap.researchTopics.join(' · ')}`, {
+          x: 4.82,
+          y: 4.35,
+          w: 7.65,
+          h: 0.48,
+          fontSize: 11,
+          bold: true,
+          color: palette.accent,
+          fontFace: 'Microsoft YaHei',
+        });
+      }
+
+      // Right bottom clickable CV links card
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 4.5,
+        y: 5.22,
+        w: 8.28,
+        h: 1.63,
+        rectRadius: 0.16,
+        fill: { color: palette.softBg },
+        line: { color: palette.accent, pt: 1 },
+      });
+      slide.addText('通讯作者履历与主页链接（点击直达）', {
+        x: 4.78,
+        y: 5.36,
+        w: 7.7,
+        h: 0.3,
+        fontSize: 11.5,
+        bold: true,
+        color: palette.primary,
+        fontFace: 'Microsoft YaHei',
+      });
+      const links = ap?.profileLinks || [];
+      if (links.length > 0) {
+        slide.addText(
+          links.slice(0, 4).map((l) => ({
+            text: `▸ ${l.label}：${l.url}\n`,
+            options: {
+              hyperlink: { url: l.url, tooltip: l.label },
+              fontSize: 9.8,
+              color: palette.accent,
+              breakLine: true,
+            },
+          })),
+          {
+            x: 4.82,
+            y: 5.7,
+            w: 7.65,
+            h: 1.05,
+            valign: 'top',
+            paraSpaceAfter: 3,
+            fontFace: 'Microsoft YaHei',
+          },
+        );
+      }
+
+      slide.addNotes(s.speakerNotes || '');
+      continue;
+    }
+
+    if (s.kind === 'paper_overview') {
+      const ov = s.overviewQuadrants || {
+        progress: s.bullets.slice(0, 2),
+        conclusions: s.bullets.slice(0, 2),
+        methods: ['参见论文 Methods 与插件「方法拆解」页签'],
+        limitations: ['需进一步体内外实验与跨模型验证'],
+      };
+      const quads = [
+        { x: 0.55, y: 1.5, title: '01 · 当前领域研究进展与痛点', color: '2563EB', items: ov.progress },
+        { x: 6.78, y: 1.5, title: '02 · 本文主要研究结论', color: palette.accent, items: ov.conclusions },
+        { x: 0.55, y: 4.24, title: '03 · 主要研究方法与技术', color: palette.primary, items: ov.methods },
+        { x: 6.78, y: 4.24, title: '04 · 本研究的局限性', color: 'D97706', items: ov.limitations },
+      ];
+      for (const qd of quads) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: qd.x,
+          y: qd.y,
+          w: 6.0,
+          h: 2.52,
+          rectRadius: 0.14,
+          fill: { color: palette.cardBg },
+          line: { color: palette.border, pt: 1.1 },
+        });
+        slide.addShape(pptx.ShapeType.rect, {
+          x: qd.x,
+          y: qd.y,
+          w: 0.12,
+          h: 2.52,
+          fill: { color: qd.color },
+          line: { color: qd.color, pt: 0 },
+        });
+        slide.addText(qd.title, {
+          x: qd.x + 0.28,
+          y: qd.y + 0.16,
+          w: 5.5,
+          h: 0.36,
+          fontSize: 13,
+          bold: true,
+          color: qd.color,
+          fontFace: 'Microsoft YaHei',
+        });
+        slide.addText(
+          (qd.items.length ? qd.items : ['详见后续各页图表解析。']).slice(0, 4).map((t) => ({
+            text: `${t}\n`,
+            options: { bullet: { code: '2022' }, fontSize: 11.2, color: palette.textDark, breakLine: true },
+          })),
+          {
+            x: qd.x + 0.3,
+            y: qd.y + 0.58,
+            w: 5.45,
+            h: 1.78,
+            valign: 'top',
+            paraSpaceAfter: 6,
+            fontFace: 'Microsoft YaHei',
+          },
+        );
+      }
+
+      slide.addNotes(s.speakerNotes || '');
+      continue;
+    }
+
+    if (s.kind === 'closing_qa') {
+      slide.background = { color: palette.primary };
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0,
+        y: 6.85,
+        w: 13.33,
+        h: 0.65,
+        fill: { color: palette.accent },
+        line: { color: palette.accent, pt: 0 },
+      });
+      slide.addText('THANK YOU & Q&A', {
+        x: 0.9,
+        y: 1.35,
+        w: 11.5,
+        h: 0.9,
+        align: 'center',
+        fontSize: 40,
+        bold: true,
+        color: 'FFFFFF',
+        fontFace: 'Segoe UI',
+      });
+      slide.addText(s.actionTitle || '感谢聆听 · 欢迎提问与讨论', {
+        x: 0.9,
+        y: 2.35,
+        w: 11.5,
+        h: 0.6,
+        align: 'center',
+        fontSize: 22,
+        bold: true,
+        color: 'CCFBF1',
+        fontFace: 'Microsoft YaHei',
+      });
+      if (s.subtitle) {
+        slide.addText(s.subtitle, {
+          x: 1.2,
+          y: 3.1,
+          w: 10.9,
+          h: 0.65,
+          align: 'center',
+          fontSize: 12,
+          color: 'CBD5E1',
+          fontFace: 'Microsoft YaHei',
+        });
+      }
+      if (s.bullets.length > 0) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: 2.1,
+          y: 4.0,
+          w: 9.13,
+          h: 2.2,
+          rectRadius: 0.16,
+          fill: { color: '1E293B' },
+          line: { color: palette.accent, pt: 1 },
+        });
+        slide.addText('延伸讨论方向', {
+          x: 2.4,
+          y: 4.18,
+          w: 8.5,
+          h: 0.34,
+          fontSize: 12.5,
+          bold: true,
+          color: '5EEAD4',
+          fontFace: 'Microsoft YaHei',
+        });
+        slide.addText(
+          s.bullets.slice(0, 3).map((b) => ({
+            text: `${b}\n`,
+            options: { bullet: { code: '2022' }, fontSize: 12, color: 'F1F5F9', breakLine: true },
+          })),
+          {
+            x: 2.45,
+            y: 4.6,
+            w: 8.4,
+            h: 1.4,
+            paraSpaceAfter: 7,
+            fontFace: 'Microsoft YaHei',
+          },
+        );
+      }
+      slide.addNotes(s.speakerNotes || '');
+      continue;
+    }
 
     if (s.kind === 'background_literature') {
       // Left bullets column

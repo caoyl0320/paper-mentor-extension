@@ -1,5 +1,6 @@
 import {
   AttachmentCategory,
+  CorrespondingAuthorInfo,
   DatabaseAccession,
   ExtractedPaper,
   PaperAttachment,
@@ -791,6 +792,7 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
   const cacheKey = rawDoi ? `doi:${rawDoi.toLowerCase()}` : `url:${normalizedUrl}`;
 
   const references = extractReferencesFromDocument(doc, pageUrl, paragraphs);
+  const correspondingAuthors = extractCorrespondingAuthors(doc, authors);
 
   return {
     cacheKey,
@@ -811,8 +813,90 @@ export function extractPaperFromDocument(doc: Document, pageUrl: string): Extrac
     codeAvailabilityText: extra.codeAvailabilityText,
     peerReviewHtmlText: extra.peerReviewHtmlText,
     references,
+    correspondingAuthors,
     extractedAt: Date.now(),
   };
+}
+
+export function extractCorrespondingAuthors(
+  doc: Document,
+  allAuthors: string[] = []
+): CorrespondingAuthorInfo[] {
+  const results: CorrespondingAuthorInfo[] = [];
+  const seen = new Set<string>();
+
+  const pushAuthor = (info: CorrespondingAuthorInfo) => {
+    const cleanName = cleanText(info.name || '').replace(/[\d*†‡§¶]+$/g, '').trim();
+    if (!cleanName || cleanName.length < 2) return;
+    const key = cleanName.toLowerCase();
+    if (seen.has(key)) {
+      const existing = results.find((r) => r.name.toLowerCase() === key);
+      if (existing) {
+        if (!existing.email && info.email) existing.email = info.email;
+        if (!existing.orcid && info.orcid) existing.orcid = info.orcid;
+        if (!existing.affiliation && info.affiliation) existing.affiliation = info.affiliation;
+      }
+      return;
+    }
+    seen.add(key);
+    results.push({ ...info, name: cleanName });
+  };
+
+  // 1. Nature / Springer corresponding author links & ORCID inside author list
+  const correspEls = Array.from(
+    doc.querySelectorAll(
+      '[id^="corresp-"], .c-article-author-correspondence, .corresp, #correspondence, [data-test="correspondence-info"]'
+    )
+  );
+  for (const el of correspEls) {
+    const text = cleanText(el.textContent || '');
+    const emailMatch = text.match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
+    const mailtoHref = el.querySelector('a[href^="mailto:"]')?.getAttribute('href') || '';
+    const email = mailtoHref ? mailtoHref.replace(/^mailto:/i, '').split('?')[0].trim() : emailMatch?.[1];
+    const orcidHref = el.querySelector('a[href*="orcid.org"]')?.getAttribute('href') || '';
+    const orcid = orcidHref.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i)?.[0];
+
+    const nameMatch = text.match(/Correspondence(?:\s+and\s+requests\s+for\s+materials)?\s+(?:should\s+be\s+addressed\s+to|to)\s+([^.,;]+?)(?:\s*\(|\s*\.|$)/i);
+    if (nameMatch?.[1]) {
+      pushAuthor({ name: nameMatch[1], email, orcid });
+    } else {
+      const anchorNames = Array.from(el.querySelectorAll('a[data-test="author-name"], a[href*="#auth-"]'))
+        .map((a) => cleanText(a.textContent || ''))
+        .filter(Boolean);
+      for (const n of anchorNames) {
+        pushAuthor({ name: n, email, orcid });
+      }
+    }
+  }
+
+  // 2. Author list items carrying mail icon / correspondence marker / ORCID
+  const authorItems = Array.from(
+    doc.querySelectorAll(
+      '.c-article-author-list__item, .author-group .author, .contributors .name, [data-test="author-item"]'
+    )
+  );
+  for (const item of authorItems) {
+    const hasCorrMarker = Boolean(
+      item.querySelector(
+        'a[id^="corresp-"], a[href^="#corresp-"], a[href^="mailto:"], [title*="corresponding" i], svg[aria-label*="correspond" i], .c-article-author-list__svg-corresp'
+      )
+    );
+    if (!hasCorrMarker) continue;
+    const nameEl = item.querySelector('a[data-test="author-name"], a, span');
+    const name = cleanText(nameEl?.textContent || '');
+    const orcidHref = item.querySelector('a[href*="orcid.org"]')?.getAttribute('href') || '';
+    const orcid = orcidHref.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i)?.[0];
+    const mailHref = item.querySelector('a[href^="mailto:"]')?.getAttribute('href') || '';
+    const email = mailHref ? mailHref.replace(/^mailto:/i, '').split('?')[0].trim() : undefined;
+    if (name) pushAuthor({ name, email, orcid });
+  }
+
+  // 3. Fallback: if no explicit corresponding tag found in DOM, pick last author (standard biology senior author convention)
+  if (results.length === 0 && allAuthors.length > 0) {
+    pushAuthor({ name: allAuthors[allAuthors.length - 1] });
+  }
+
+  return results.slice(0, 4);
 }
 
 function cleanRefNoise(raw: string): string {

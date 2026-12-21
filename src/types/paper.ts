@@ -133,6 +133,7 @@ export interface ExtractedPaper {
   codeAvailabilityText: string;
   peerReviewHtmlText: string;
   references: PaperReference[];
+  correspondingAuthors?: CorrespondingAuthorInfo[];
   extractedAt: number;
 }
 
@@ -180,6 +181,7 @@ export interface PaperAnalysisCache {
   parsedAttachments?: Record<string, ParsedAttachmentRecord>;
   includeAttachmentsInQa?: boolean;
   pptDeck?: PptDeckSpec;
+  methodsBreakdown?: MethodsBreakdownSpec;
 }
 
 export interface PaperReference {
@@ -245,13 +247,16 @@ export type PptThemeId = 'navy' | 'emerald' | 'minimal';
 
 export type PptSlideKind =
   | 'cover'
+  | 'author_background'
+  | 'paper_overview'
   | 'background_literature'
   | 'background_cartoon'
   | 'research_design'
   | 'main_figure'
   | 'supp_figure'
   | 'working_model_cartoon'
-  | 'limitations_future';
+  | 'limitations_future'
+  | 'closing_qa';
 
 export interface PptLiteraturePoint {
   point: string;
@@ -274,8 +279,17 @@ export interface PptSlideSpec {
   figureImageUrl?: string;
   figureDataUrl?: string;
   suppSourceTitle?: string;
+  linkedMainFigureLabel?: string;
+  legendSummaryPoints?: string[];
   literaturePoints?: PptLiteraturePoint[];
   diagramSpec?: MechanismDiagramSpec;
+  authorProfile?: CorrespondingAuthorProfile;
+  overviewQuadrants?: {
+    progress: string[];
+    conclusions: string[];
+    methods: string[];
+    limitations: string[];
+  };
   speakerNotes: string;
 }
 
@@ -287,6 +301,59 @@ export interface PptDeckSpec {
   relatedLiterature: RelatedLiteratureItem[];
   slides: PptSlideSpec[];
   totalWordCount?: number;
+}
+
+/* ==================== v0.5: Corresponding Author & Methods Breakdown ==================== */
+
+export interface CorrespondingAuthorInfo {
+  name: string;
+  email?: string;
+  orcid?: string;
+  affiliation?: string;
+}
+
+export interface CorrespondingAuthorProfile {
+  name: string;
+  affiliation?: string;
+  email?: string;
+  orcid?: string;
+  openAlexId?: string;
+  hIndex?: number;
+  citedByCount?: number;
+  worksCount?: number;
+  researchTopics: string[];
+  bioHighlights: string[];
+  profileLinks: Array<{ label: string; url: string }>;
+  photoUrl?: string;
+  photoDataUrl?: string;
+}
+
+export interface MethodsReagentItem {
+  category: string;
+  name: string;
+  sourceOrCatalog?: string;
+  usage: string;
+}
+
+export interface MethodsInstrumentItem {
+  name: string;
+  versionOrModel?: string;
+  purpose: string;
+}
+
+export interface MethodsSopModule {
+  moduleName: string;
+  steps: string[];
+  keyParameters: string[];
+  pitfalls?: string;
+}
+
+export interface MethodsBreakdownSpec {
+  generatedAt: number;
+  summary: string;
+  reagents: MethodsReagentItem[];
+  instrumentsAndSoftware: MethodsInstrumentItem[];
+  sopSteps: MethodsSopModule[];
 }
 
 /* ==================== v0.4: Journal Metrics, Bookmarks & Citation Graph ==================== */

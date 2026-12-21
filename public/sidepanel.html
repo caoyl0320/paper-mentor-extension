@@ -41,33 +41,99 @@
           <button type="button" id="btn-open-in-pm-pdf" class="primary-btn btn-xs">📖 用 PaperMentor 阅读器打开（可批注定位）</button>
         </div>
 
-        <!-- v0.4 Quick Paper Action Bar: Bookmark, Sci-Hub, OA PDF, Page Translate -->
+        <!-- v0.5 Quick Paper Action Bar: Bookmark, Sci-Hub, OA PDF, EndNote/Zotero, Page Translate -->
         <div class="quick-tool-bar">
-          <button type="button" id="btn-quick-bookmark" class="qt-btn" title="收藏当前论文到自定义文件夹">☆ 收藏</button>
-          <button type="button" id="btn-quick-scihub" class="qt-btn qt-scihub" title="在新标签页打开 Sci-Hub 下载该论文">🔓 Sci-Hub</button>
-          <button type="button" id="btn-quick-oa-pdf" class="qt-btn qt-oa hidden" title="在 PaperMentor 阅读器中打开官方免费 OA PDF">🟢 OA PDF</button>
+          <button type="button" id="btn-quick-bookmark" class="qt-btn" title="收藏当前论文到自定义文件夹">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span>收藏</span>
+          </button>
+          <button type="button" id="btn-quick-scihub" class="qt-btn qt-scihub" title="在新标签页打开 Sci-Hub 下载该论文">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span>Sci-Hub</span>
+          </button>
+          <button type="button" id="btn-quick-oa-pdf" class="qt-btn qt-oa hidden" title="在 PaperMentor 阅读器中打开官方免费 OA PDF">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>OA PDF</span>
+          </button>
+          <button type="button" id="btn-export-endnote" class="qt-btn qt-cite" title="一键导出标准 .ris 文件到 EndNote / Zotero">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>EndNote</span>
+          </button>
+          <button type="button" id="btn-export-zotero" class="qt-btn qt-cite" title="一键导出标准 .bib 文件到 Zotero / Overleaf">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>Zotero</span>
+          </button>
           <span class="qt-sep"></span>
           <select id="sel-page-trans-lang" class="qt-select" title="选择翻译目标语言（42种全球主流语种）"></select>
           <select id="sel-page-trans-mode" class="qt-select qt-mode" title="翻译显示模式">
             <option value="bilingual">双语</option>
             <option value="replace">仅译</option>
           </select>
-          <button type="button" id="btn-toggle-page-trans" class="qt-btn qt-trans" title="一键翻译/还原当前论文网页">🌐 翻译</button>
+          <button type="button" id="btn-toggle-page-trans" class="qt-btn qt-trans" title="一键翻译/还原当前论文网页">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span>翻译</span>
+          </button>
         </div>
       </div>
 
-      <!-- 10 Main Feature Tabs (Symmetric 5x2 pill grid) -->
-      <nav class="main-tabs">
-        <button type="button" class="tab-btn active" data-tab="overview">🦴 骨架</button>
-        <button type="button" class="tab-btn" data-tab="paragraphs">📖 逐段</button>
-        <button type="button" class="tab-btn" data-tab="figures">🖼️ 图表</button>
-        <button type="button" class="tab-btn" data-tab="voice">🎙️ 语音</button>
-        <button type="button" class="tab-btn" id="tab-btn-annotations" data-tab="annotations">🖍️ 笔记</button>
-        <button type="button" class="tab-btn" id="tab-btn-attachments" data-tab="attachments">📎 附件</button>
-        <button type="button" class="tab-btn" id="tab-btn-ppt" data-tab="ppt">🎞️ PPT</button>
-        <button type="button" class="tab-btn" id="tab-btn-citations" data-tab="citations">🕸️ 引文网</button>
-        <button type="button" class="tab-btn" id="tab-btn-bookmarks" data-tab="bookmarks">⭐ 收藏夹</button>
-        <button type="button" class="tab-btn" data-tab="export">🎤 导出</button>
+      <!-- 2x5 Workflow Navigation (Row 1: Paper Reading Pipeline, Row 2: Digestion & Output Pipeline) -->
+      <nav class="main-tabs-flow" aria-label="论文研读流程导航">
+        <div class="tab-flow-row">
+          <button type="button" class="tab-btn active" data-tab="overview">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span class="tab-lbl">全文概览</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" data-tab="paragraphs">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="17" y2="12"/><line x1="3" y1="18" x2="19" y2="18"/></svg>
+            <span class="tab-lbl">逐段精讲</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" data-tab="figures">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            <span class="tab-lbl">图表解析</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-methods" data-tab="methods">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 18.2A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.8L14 9.5V3"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
+            <span class="tab-lbl">方法拆解</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-attachments" data-tab="attachments">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <span class="tab-lbl">附件</span>
+            <span class="tab-badge hidden" id="badge-attachments">0</span>
+          </button>
+        </div>
+        <div class="tab-flow-row">
+          <button type="button" class="tab-btn" data-tab="voice">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="tab-lbl">问导师</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-citations" data-tab="citations">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><line x1="6.7" y1="7.3" x2="10.1" y2="10.4"/><line x1="17.3" y1="7.3" x2="13.9" y2="10.4"/><line x1="6.7" y1="16.7" x2="10.1" y2="13.6"/><line x1="17.3" y1="16.7" x2="13.9" y2="13.6"/></svg>
+            <span class="tab-lbl">引文网络</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-annotations" data-tab="annotations">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span class="tab-lbl">在线笔记</span>
+            <span class="tab-badge hidden" id="badge-annotations">0</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-bookmarks" data-tab="bookmarks">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span class="tab-lbl">收藏夹</span>
+            <span class="tab-badge hidden" id="badge-bookmarks">0</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-export" data-tab="export">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            <span class="tab-lbl">汇报导出</span>
+            <span class="tab-badge hidden" id="badge-ppt">0</span>
+          </button>
+        </div>
       </nav>
     </header>
 
@@ -230,78 +296,23 @@
         <div id="accessions-card" class="action-card hidden"></div>
       </section>
 
-      <!-- TAB 7: Academic PPT Generator, Mechanism Cartoons & .pptx Export -->
-      <section id="tab-ppt" class="tab-pane">
+      <!-- TAB: Methods Breakdown (Reagents Table + Instruments + Executable SOP) -->
+      <section id="tab-methods" class="tab-pane">
         <div class="action-card">
-          <div class="section-subtitle">🎞️ 智能学术 PPT 工作台（主图 + 高频附图 + 背景文献 + 机制卡通图 + 逐页备注）</div>
-          <div class="action-card-desc">自动梳理全篇核心逻辑，抓取本文引文及 PubMed 关联背景文献，绘制 BioRender 风格机理卡通图，囊括全部主图与高频附图亮点，并生成每页专属口播讲稿与标准 .pptx 文件。</div>
-
-          <div class="ppt-theme-row">
-            <span class="ppt-theme-label">视觉主题：</span>
-            <div class="ppt-theme-pills">
-              <button type="button" class="ppt-theme-btn active" data-ppt-theme="navy">深蓝顶刊</button>
-              <button type="button" class="ppt-theme-btn" data-ppt-theme="emerald">生科青绿</button>
-              <button type="button" class="ppt-theme-btn" data-ppt-theme="minimal">极简灰白</button>
-            </div>
-          </div>
-
+          <div class="section-subtitle">🧪 方法拆解（试剂清单 + 仪器软件 + 可复现实验 SOP）</div>
+          <div class="action-card-desc">自动汇总全文 Methods（及已解析的附属材料实验段），一键整理抗体/试剂/细胞系/质粒清单表格（可导出 CSV）与分步可执行 SOP，突出关键温度、时间、浓度及避坑提示。</div>
           <div class="btn-row mt-8">
-            <button type="button" id="btn-generate-ppt" class="primary-btn btn-sm">✨ 一键生成完整学术 PPT</button>
-            <button type="button" id="btn-export-pptx" class="secondary-btn btn-sm" disabled>⬇️ 导出 .pptx 文件</button>
-          </div>
-
-          <div id="ppt-progress-wrap" class="ppt-progress-wrap hidden">
-            <div class="ppt-progress-track">
-              <div id="ppt-progress-bar" class="ppt-progress-fill" style="width: 0%;"></div>
-            </div>
-            <div id="ppt-progress-text" class="ppt-progress-text">准备中...</div>
+            <button type="button" id="btn-run-methods" class="primary-btn btn-sm">✨ 一键拆解实验方法</button>
+            <button type="button" id="btn-methods-copy-md" class="secondary-btn btn-sm hidden">📋 复制试剂表</button>
+            <button type="button" id="btn-methods-export-csv" class="ghost-btn btn-sm hidden">⬇️ 导出 CSV</button>
           </div>
         </div>
-
-        <details id="ppt-literature-drawer" class="ppt-lit-drawer hidden">
-          <summary id="ppt-literature-summary">📚 已关联真实背景文献（0 篇）</summary>
-          <div id="ppt-literature-list" class="ppt-lit-list"></div>
-        </details>
-
-        <div id="ppt-preview-container" class="hidden">
-          <div class="ppt-nav-card">
-            <div class="ppt-nav-top">
-              <button type="button" id="btn-ppt-prev" class="ghost-btn btn-xs">◀ 上一页</button>
-              <span id="ppt-slide-counter" class="ppt-slide-counter">1 / 1</span>
-              <button type="button" id="btn-ppt-next" class="ghost-btn btn-xs">下一页 ▶</button>
-            </div>
-            <div id="ppt-slide-pills" class="ppt-slide-pills"></div>
-          </div>
-
-          <div id="ppt-slide-canvas" class="ppt-slide-canvas ppt-theme-navy"></div>
-
-          <div class="action-card mt-8">
-            <div class="ppt-editor-header">
-              <span class="section-subtitle" style="margin:0;">🎙️ 当前页演讲备注 (已内置于导出 .pptx 备注栏)</span>
-              <div class="ppt-tts-actions">
-                <button type="button" id="btn-ppt-tts-note" class="secondary-btn btn-xs">🔊 试听示范</button>
-                <button type="button" id="btn-ppt-tts-stop" class="ghost-btn btn-xs hidden">⏹️ 停止</button>
-              </div>
-            </div>
-            <textarea id="ppt-speaker-notes" class="ppt-notes-textarea" rows="5" placeholder="生成后可随时微调演讲备注，修改将自动保存并写入导出的 .pptx 演讲者备注栏..."></textarea>
-
-            <details class="ppt-inline-edit-drawer mt-8">
-              <summary>✏️ 微调本页标题与要点（自动同步至 .pptx）</summary>
-              <div class="ppt-inline-edit-body">
-                <label class="field-label">页面结论式标题 (Action Title)</label>
-                <input type="text" id="ppt-edit-title" class="field-input" />
-                <label class="field-label mt-6">核心要点（每行一条）</label>
-                <textarea id="ppt-edit-bullets" class="ppt-bullets-textarea" rows="4"></textarea>
-                <div class="btn-row mt-6">
-                  <button type="button" id="btn-ppt-save-slide" class="primary-btn btn-xs">💾 保存本页文字修改</button>
-                </div>
-              </div>
-            </details>
-          </div>
+        <div id="methods-output" class="methods-output">
+          <div class="empty-hint">点击上方「✨ 一键拆解实验方法」，快速梳理可带进实验室复现的材料清单与分步操作指南。</div>
         </div>
       </section>
 
-      <!-- TAB 8: Citation & Reference Neural Graph -->
+      <!-- TAB: Citation & Reference Neural Graph -->
       <section id="tab-citations" class="tab-pane">
         <div class="toolbar-card">
           <div class="cg-toolbar">
@@ -333,7 +344,7 @@
         </details>
       </section>
 
-      <!-- TAB 9: Custom Folder Bookmarks -->
+      <!-- TAB: Custom Folder Bookmarks -->
       <section id="tab-bookmarks" class="tab-pane">
         <div class="toolbar-card">
           <div class="bm-folder-actions">
@@ -350,38 +361,108 @@
         <div id="bm-papers-list" class="bm-papers-list"></div>
       </section>
 
-      <!-- TAB 10: Lab Meeting PPT Outline, Q&A & Markdown Export -->
+      <!-- TAB: 汇报导出 (Merged Dynamic All-Figure PPT Studio + Markdown Export + Lab Meeting Outline) -->
       <section id="tab-export" class="tab-pane">
-        <!-- Export Bar -->
+        <!-- 1. Dynamic All-Figure Academic PPT Studio -->
         <div class="action-card">
-          <div class="section-subtitle">📥 沉淀到个人知识库 (Obsidian / Notion / 思源)</div>
-          <div class="action-card-desc">将本文元数据、高清原图直链、全局骨架、所有已拆解段落、图表精讲及组会讲稿一键打包导出。</div>
-          <div class="btn-row">
-            <button type="button" id="btn-download-md" class="primary-btn btn-sm">💾 下载 Markdown 笔记 (.md)</button>
-            <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文 Markdown</button>
-            <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的本地缓存记录">🗑️ 清空缓存</button>
+          <div class="section-subtitle">🎞️ 动态学术汇报 PPT 生成与导出（页数随 Figure 数量动态决定）</div>
+          <div class="action-card-desc">严格按学术汇报结构生成：<b>① 封面标题</b> → <b>② 通讯作者照片/履历/链接</b> → <b>③ 进展/结论/方法/局限四象限</b> → <b>④ 全部主图与对应附图逐页展开</b>（左侧大图 + 右侧 Legend 总结 + 讲稿备注）→ <b>⑤ 致谢与 Q&amp;A</b>。</div>
+
+          <div class="ppt-theme-row">
+            <span class="ppt-theme-label">视觉主题：</span>
+            <div class="ppt-theme-pills">
+              <button type="button" class="ppt-theme-btn active" data-ppt-theme="navy">深蓝顶刊</button>
+              <button type="button" class="ppt-theme-btn" data-ppt-theme="emerald">生科青绿</button>
+              <button type="button" class="ppt-theme-btn" data-ppt-theme="minimal">极简灰白</button>
+            </div>
+          </div>
+
+          <div class="btn-row mt-8">
+            <button type="button" id="btn-generate-ppt" class="primary-btn btn-sm">✨ 一键生成全 Figure 汇报 PPT</button>
+            <button type="button" id="btn-export-pptx" class="secondary-btn btn-sm" disabled>⬇️ 导出 .pptx 文件</button>
+          </div>
+
+          <div id="ppt-progress-wrap" class="ppt-progress-wrap hidden">
+            <div class="ppt-progress-track">
+              <div id="ppt-progress-bar" class="ppt-progress-fill" style="width: 0%;"></div>
+            </div>
+            <div id="ppt-progress-text" class="ppt-progress-text">准备中...</div>
           </div>
         </div>
 
-        <!-- Lab Meeting PPT Generator -->
-        <div class="action-card">
-          <div class="section-subtitle">🎤 一键生成组会汇报 PPT 提纲 & 口述讲稿</div>
-          <div class="action-card-desc">自动规划 8~10 页组会 PPT 结构（含每页配图建议、脱稿口述台词）+ 导师最可能追问的 3 个刁钻问题与回答预案。</div>
+        <details id="ppt-literature-drawer" class="ppt-lit-drawer hidden">
+          <summary id="ppt-literature-summary">📚 已关联真实背景文献（0 篇）</summary>
+          <div id="ppt-literature-list" class="ppt-lit-list"></div>
+        </details>
+
+        <div id="ppt-preview-container" class="hidden">
+          <div class="ppt-nav-card">
+            <div class="ppt-nav-top">
+              <button type="button" id="btn-ppt-prev" class="ghost-btn btn-xs">◀ 上一页</button>
+              <span id="ppt-slide-counter" class="ppt-slide-counter">1 / 1</span>
+              <button type="button" id="btn-ppt-next" class="ghost-btn btn-xs">下一页 ▶</button>
+            </div>
+            <div id="ppt-slide-pills" class="ppt-slide-pills"></div>
+          </div>
+
+          <div id="ppt-slide-canvas" class="ppt-slide-canvas ppt-theme-navy"></div>
+          <input type="file" id="input-author-photo" accept="image/*" class="hidden" />
+
+          <div class="action-card mt-8">
+            <div class="ppt-editor-header">
+              <span class="section-subtitle" style="margin:0;">🎙️ 当前页演讲思路与口述备注（已写入 .pptx 备注栏）</span>
+              <div class="ppt-tts-actions">
+                <button type="button" id="btn-ppt-tts-note" class="secondary-btn btn-xs">🔊 试听示范</button>
+                <button type="button" id="btn-ppt-tts-stop" class="ghost-btn btn-xs hidden">⏹️ 停止</button>
+              </div>
+            </div>
+            <textarea id="ppt-speaker-notes" class="ppt-notes-textarea" rows="5" placeholder="生成后可随时微调演讲备注，修改将自动保存并写入导出的 .pptx 演讲者备注栏..."></textarea>
+
+            <details class="ppt-inline-edit-drawer mt-8">
+              <summary>✏️ 微调本页标题与要点（自动同步至 .pptx）</summary>
+              <div class="ppt-inline-edit-body">
+                <label class="field-label">页面结论式标题 (Action Title)</label>
+                <input type="text" id="ppt-edit-title" class="field-input" />
+                <label class="field-label mt-6">核心要点（每行一条）</label>
+                <textarea id="ppt-edit-bullets" class="ppt-bullets-textarea" rows="4"></textarea>
+                <div class="btn-row mt-6">
+                  <button type="button" id="btn-ppt-save-slide" class="primary-btn btn-xs">💾 保存本页文字修改</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- 2. Markdown Knowledge Base Export -->
+        <div class="action-card mt-10">
+          <div class="section-subtitle">📥 导出到知识库（Markdown / Obsidian / Notion）</div>
+          <div class="action-card-desc">将本文元数据、高清原图直链、全文概览、逐段精讲、图表解析、方法拆解及 PPT 摘要一键导出。</div>
           <div class="btn-row">
-            <button type="button" id="btn-run-lab-meeting" class="primary-btn btn-sm">🎤 生成组会汇报提纲与讲稿</button>
+            <button type="button" id="btn-download-md" class="primary-btn btn-sm">💾 下载 Markdown (.md)</button>
+            <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文</button>
+            <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的 AI 分析缓存（个人划线备注完整保留）">🗑️ 清空缓存</button>
+          </div>
+        </div>
+
+        <!-- 3. Lab Meeting Outline & Q&A prep -->
+        <details class="action-card mt-8">
+          <summary class="section-subtitle" style="cursor:pointer;margin:0;">🎤 生成纯文字组会提纲 &amp; 导师追问预案（展开使用）</summary>
+          <div class="action-card-desc mt-6">输出口述台词与 3 个组会高频刁钻问题回答预案。</div>
+          <div class="btn-row mt-6">
+            <button type="button" id="btn-run-lab-meeting" class="primary-btn btn-sm">🎤 生成提纲与讲稿</button>
           </div>
           <div id="lab-meeting-output" class="markdown-card mt-10 hidden"></div>
-        </div>
+        </details>
 
-        <!-- Free Q&A with Paper -->
-        <div class="action-card">
-          <div class="section-subtitle">💬 随时追问导师（基于本文全文与图注）</div>
-          <div id="chat-messages" class="chat-messages"></div>
+        <!-- 4. Quick Follow-up -->
+        <details class="action-card mt-8">
+          <summary class="section-subtitle" style="cursor:pointer;margin:0;">💬 文字追问导师（也可直接切到「问导师」语音对话）</summary>
+          <div id="chat-messages" class="chat-messages mt-6"></div>
           <div class="chat-input-row">
-            <textarea id="chat-input" rows="2" placeholder="例如：作者在 Fig. 1e 为什么要加未标记的竞争性 PARP1？或者某个对照实验怎么理解？"></textarea>
+            <textarea id="chat-input" rows="2" placeholder="输入你对该论文实验或机制的疑问..."></textarea>
             <button type="button" id="btn-send-chat" class="primary-btn btn-sm">发送</button>
           </div>
-        </div>
+        </details>
       </section>
     </main>
 

@@ -30,7 +30,12 @@ import {
   PageTranslateMode,
   restorePageTranslation,
 } from './pageTranslator';
-import { getLanguageLabel, TRANSLATE_LANGUAGES, TranslateResult } from '../lib/translate';
+import {
+  findAbbreviationExpansionInText,
+  getLanguageLabel,
+  TRANSLATE_LANGUAGES,
+  TranslateResult,
+} from '../lib/translate';
 import { buildSciHubUrl } from '../lib/metrics';
 
 const cachedFiguresMap = new Map<string, PaperFigure>();
@@ -664,12 +669,21 @@ function openTranslatePopover(sourceText: string, anchorRect: DOMRect) {
       `<option value="${escapeHtml(l.code)}" ${l.code === currentTranslateLang ? 'selected' : ''}>${escapeHtml(l.label)} (${escapeHtml(l.nativeName)})</option>`
   ).join('');
 
+  const abbrevExpansion = findAbbreviationExpansionInText(
+    sourceText,
+    currentPaperParagraphs.map((p) => p.text).join(' ')
+  );
+  const abbrevHtml = abbrevExpansion
+    ? `<div class="pm-tr-abbrev">🧬 本文缩写定义：<b>${escapeHtml(sourceText.trim())}</b> = ${escapeHtml(abbrevExpansion)}</div>`
+    : '';
+
   pop.innerHTML = `
     <div class="pm-tr-head">
       <span class="pm-tr-title">🌐 划词翻译</span>
       <select class="pm-tr-lang-select">${optionsHtml}</select>
       <button type="button" class="pm-tr-close" title="关闭">✕</button>
     </div>
+    ${abbrevHtml}
     <div class="pm-tr-source">${escapeHtml(sourceText.slice(0, 220))}${sourceText.length > 220 ? '…' : ''}</div>
     <div class="pm-tr-result">⏳ 正在翻译...</div>
     <div class="pm-tr-dict" style="display:none;"></div>

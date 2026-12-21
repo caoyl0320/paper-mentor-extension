@@ -56251,24 +56251,32 @@ function normalizeSuppKey(rawLabel) {
 }
 function scanSuppMentionCounts(paper) {
   const counts = /* @__PURE__ */ new Map();
-  const body = [
-    paper.abstractText || "",
-    ...(paper.paragraphs || []).map((p) => p.text)
-  ].join("\n");
-  const bump = (key) => counts.set(key, (counts.get(key) || 0) + 1);
-  for (const m of body.matchAll(/\bextended\s+data\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
-    bump(`ext:${m[1]}`);
+  const linkedMainMap = /* @__PURE__ */ new Map();
+  const bump = (key, paraText) => {
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (!linkedMainMap.has(key)) {
+      const mainMatch = paraText.match(/\bFig(?:ure)?\.?\s*(\d+)(?:[a-z])?\b/i);
+      if (mainMatch?.[1]) {
+        linkedMainMap.set(key, `Fig. ${mainMatch[1]}`);
+      }
+    }
+  };
+  for (const p of paper.paragraphs || []) {
+    const t = p.text || "";
+    for (const m of t.matchAll(/\bextended\s+data\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
+      bump(`ext:${m[1]}`, t);
+    }
+    for (const m of t.matchAll(/\bsupplementary\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
+      bump(`supp:${m[1]}`, t);
+    }
+    for (const m of t.matchAll(/\bfig(?:ure)?\.?\s*s(\d+)\b/gi)) {
+      bump(`supp:${m[1]}`, t);
+    }
   }
-  for (const m of body.matchAll(/\bsupplementary\s+fig(?:ure)?\.?\s*(\d+)/gi)) {
-    bump(`supp:${m[1]}`);
-  }
-  for (const m of body.matchAll(/\bfig(?:ure)?\.?\s*s(\d+)\b/gi)) {
-    bump(`supp:${m[1]}`);
-  }
-  return counts;
+  return { counts, linkedMainMap };
 }
-async function extractKeySupplementaryFigures(paper, tabId, signal, maxFigures = 5) {
-  const mentionCounts = scanSuppMentionCounts(paper);
+async function extractKeySupplementaryFigures(paper, tabId, signal, maxFigures = 16) {
+  const { counts: mentionCounts, linkedMainMap } = scanSuppMentionCounts(paper);
   const collected = [];
   const seenKeys = /* @__PURE__ */ new Set();
   for (const fig of paper.figures || []) {
@@ -56282,7 +56290,8 @@ async function extractKeySupplementaryFigures(paper, tabId, signal, maxFigures =
       caption: fig.caption || fig.label,
       imageUrl: fig.highResUrl || fig.thumbUrl,
       sourceTitle: "网页 Extended Data / 补充附图",
-      mentionCount: mentionCounts.get(normKey) || 0
+      mentionCount: mentionCounts.get(normKey) || 0,
+      linkedMainFigureLabel: linkedMainMap.get(normKey)
     });
   }
   const suppPdfs = (paper.attachments || []).filter(
@@ -56342,7 +56351,8 @@ async function extractKeySupplementaryFigures(paper, tabId, signal, maxFigures =
           caption: captionSnippet,
           dataUrl,
           sourceTitle: `${att.title} (P.${pageNum})`,
-          mentionCount: mentionCounts.get(normKey) || 0
+          mentionCount: mentionCounts.get(normKey) || 0,
+          linkedMainFigureLabel: linkedMainMap.get(normKey)
         });
         if (collected.length >= maxFigures + 3) break;
       }
@@ -62109,6 +62119,547 @@ var PptxGenJS = class {
   }
 };
 
+// src/lib/metrics.ts
+var SCI_HUB_MIRRORS = [
+  { label: "sci-hub.se (推荐主站)", url: "https://sci-hub.se" },
+  { label: "sci-hub.st (备用镜像 1)", url: "https://sci-hub.st" },
+  { label: "sci-hub.ru (备用镜像 2)", url: "https://sci-hub.ru" },
+  { label: "sci-hub.ren (备用镜像 3)", url: "https://sci-hub.ren" }
+];
+var CURATED_JOURNAL_METRICS = {
+  nature: { if: 50.5, jcr: "Q1", cas: "中科院1区 Top" },
+  science: { if: 44.7, jcr: "Q1", cas: "中科院1区 Top" },
+  cell: { if: 45.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "new england journal of medicine": { if: 96.2, jcr: "Q1", cas: "中科院1区 Top" },
+  nejm: { if: 96.2, jcr: "Q1", cas: "中科院1区 Top" },
+  lancet: { if: 98.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "the lancet": { if: 98.4, jcr: "Q1", cas: "中科院1区 Top" },
+  jama: { if: 63.1, jcr: "Q1", cas: "中科院1区 Top" },
+  bmj: { if: 93.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature medicine": { if: 58.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature biotechnology": { if: 33.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature methods": { if: 36.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature genetics": { if: 31.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature cell biology": { if: 17.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature immunology": { if: 27.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature neuroscience": { if: 21.2, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature cancer": { if: 23.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature metabolism": { if: 18.9, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature chemical biology": { if: 12.9, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature structural molecular biology": { if: 12.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature structural & molecular biology": { if: 12.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature microbiology": { if: 20.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature communications": { if: 14.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature aging": { if: 17, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature biomedical engineering": { if: 26.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature plants": { if: 15.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature ecology evolution": { if: 13.9, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature ecology & evolution": { if: 13.9, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature chemistry": { if: 19.2, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature materials": { if: 37.2, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature nanotechnology": { if: 38.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews molecular cell biology": { if: 81.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews genetics": { if: 39.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews immunology": { if: 67.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews cancer": { if: 72.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews neuroscience": { if: 28.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews drug discovery": { if: 122.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews microbiology": { if: 69.2, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature reviews bioengineering": { if: 37, jcr: "Q1", cas: "中科院1区 Top" },
+  "nature protocols": { if: 13.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "molecular cell": { if: 14.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "developmental cell": { if: 10.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "cancer cell": { if: 48.8, jcr: "Q1", cas: "中科院1区 Top" },
+  immunity: { if: 25.5, jcr: "Q1", cas: "中科院1区 Top" },
+  neuron: { if: 14.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell metabolism": { if: 27.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell stem cell": { if: 19.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell host microbe": { if: 20.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell host & microbe": { if: 20.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell chemical biology": { if: 6.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell systems": { if: 9, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell discovery": { if: 13, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell research": { if: 28.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell reports": { if: 7.5, jcr: "Q1", cas: "中科院2区 Top" },
+  "cell reports medicine": { if: 11.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell genomics": { if: 11.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "current biology": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" },
+  structure: { if: 4.4, jcr: "Q1", cas: "中科院2区" },
+  "science advances": { if: 11.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "science translational medicine": { if: 15.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "science immunology": { if: 17.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "science signaling": { if: 6.7, jcr: "Q1", cas: "中科院2区" },
+  pnas: { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "proceedings of the national academy of sciences": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "proceedings of the national academy of sciences of the united states of america": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "embo journal": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "the embo journal": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "embo reports": { if: 6.5, jcr: "Q1", cas: "中科院1区" },
+  "embo molecular medicine": { if: 9, jcr: "Q1", cas: "中科院1区 Top" },
+  "molecular systems biology": { if: 7.7, jcr: "Q1", cas: "中科院1区" },
+  elife: { if: 6.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "nucleic acids research": { if: 16.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "genome biology": { if: 10.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "genome research": { if: 6.2, jcr: "Q1", cas: "中科院1区" },
+  "genome medicine": { if: 10.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "plos biology": { if: 7.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "plos genetics": { if: 4, jcr: "Q1", cas: "中科院2区" },
+  "plos computational biology": { if: 3.8, jcr: "Q1", cas: "中科院2区" },
+  "plos one": { if: 2.9, jcr: "Q1", cas: "中科院3区" },
+  "journal of biological chemistry": { if: 4, jcr: "Q2", cas: "中科院2区" },
+  jbc: { if: 4, jcr: "Q2", cas: "中科院2区" },
+  "journal of cell biology": { if: 7.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "journal of experimental medicine": { if: 12.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "journal of clinical investigation": { if: 13.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "genes development": { if: 7.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "genes & development": { if: 7.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "molecular biology and evolution": { if: 11, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in biochemical sciences": { if: 11.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in cell biology": { if: 13, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in genetics": { if: 13.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in immunology": { if: 13.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in microbiology": { if: 14, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in neuroscience": { if: 14.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in neurosciences": { if: 14.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in biotechnology": { if: 14.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "trends in plant science": { if: 17.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "protein cell": { if: 13.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "protein & cell": { if: 13.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "signal transduction and targeted therapy": { if: 40.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "national science review": { if: 16.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "molecular plant": { if: 17.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "plant cell": { if: 10, jcr: "Q1", cas: "中科院1区 Top" },
+  "the plant cell": { if: 10, jcr: "Q1", cas: "中科院1区 Top" },
+  "new phytologist": { if: 8.3, jcr: "Q1", cas: "中科院1区 Top" },
+  bioinformatics: { if: 4.4, jcr: "Q1", cas: "中科院2区" },
+  "briefings in bioinformatics": { if: 6.8, jcr: "Q1", cas: "中科院2区" },
+  "bmc biology": { if: 4.4, jcr: "Q1", cas: "中科院2区" },
+  "bmc genomics": { if: 3.5, jcr: "Q1", cas: "中科院2区" },
+  "communications biology": { if: 5.2, jcr: "Q1", cas: "中科院2区" },
+  iscience: { if: 4.6, jcr: "Q1", cas: "中科院2区" },
+  "scientific reports": { if: 3.8, jcr: "Q1", cas: "中科院3区" },
+  "advanced science": { if: 14.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "journal of the american chemical society": { if: 14.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "angewandte chemie international edition": { if: 16.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "chemical science": { if: 7.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "cancer discovery": { if: 29.7, jcr: "Q1", cas: "中科院1区 Top" },
+  blood: { if: 21, jcr: "Q1", cas: "中科院1区 Top" },
+  gut: { if: 23, jcr: "Q1", cas: "中科院1区 Top" },
+  gastroenterology: { if: 25.7, jcr: "Q1", cas: "中科院1区 Top" },
+  hepatology: { if: 12.9, jcr: "Q1", cas: "中科院1区 Top" },
+  circulation: { if: 35.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "journal of hepatology": { if: 26.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "science bulletin": { if: 18.8, jcr: "Q1", cas: "中科院1区 Top" },
+  "journal of molecular biology": { if: 4.7, jcr: "Q1", cas: "中科院2区" },
+  biochemistry: { if: 2.9, jcr: "Q2", cas: "中科院3区" },
+  "febs journal": { if: 4.5, jcr: "Q1", cas: "中科院2区" },
+  "febs letters": { if: 3, jcr: "Q2", cas: "中科院3区" },
+  "cell death differentiation": { if: 13.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell death & differentiation": { if: 13.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell death disease": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell death & disease": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "molecular therapy": { if: 12.1, jcr: "Q1", cas: "中科院1区 Top" },
+  autophagy: { if: 14.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "nucleic acids res": { if: 16.6, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat commun": { if: 14.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat methods": { if: 36.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat biotechnol": { if: 33.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat med": { if: 58.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat genet": { if: 31.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat cell biol": { if: 17.3, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat immunol": { if: 27.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat neurosci": { if: 21.2, jcr: "Q1", cas: "中科院1区 Top" },
+  "nat struct mol biol": { if: 12.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "mol cell": { if: 14.5, jcr: "Q1", cas: "中科院1区 Top" },
+  "proc natl acad sci u s a": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "sci adv": { if: 11.7, jcr: "Q1", cas: "中科院1区 Top" },
+  "j biol chem": { if: 4, jcr: "Q2", cas: "中科院2区" },
+  "j cell biol": { if: 7.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "embo j": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
+  "embo rep": { if: 6.5, jcr: "Q1", cas: "中科院1区" },
+  "genome biol": { if: 10.1, jcr: "Q1", cas: "中科院1区 Top" },
+  "cell rep": { if: 7.5, jcr: "Q1", cas: "中科院2区 Top" },
+  "curr biol": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" }
+};
+function normalizeJournalName(name) {
+  return name.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[.,:;!?'"’“”]/g, " ").replace(/\s+/g, " ").trim();
+}
+function lookupCuratedJournal(journalName) {
+  if (!journalName) return null;
+  const norm = normalizeJournalName(journalName);
+  if (!norm) return null;
+  if (CURATED_JOURNAL_METRICS[norm]) return CURATED_JOURNAL_METRICS[norm];
+  const noThe = norm.replace(/^the\s+/, "");
+  if (CURATED_JOURNAL_METRICS[noThe]) return CURATED_JOURNAL_METRICS[noThe];
+  const noAmp = noThe.replace(/\s*&\s*/g, " ").replace(/\s+/g, " ").trim();
+  if (CURATED_JOURNAL_METRICS[noAmp]) return CURATED_JOURNAL_METRICS[noAmp];
+  const withAnd = noThe.replace(/\s*&\s*/g, " and ").replace(/\s+/g, " ").trim();
+  if (CURATED_JOURNAL_METRICS[withAnd]) return CURATED_JOURNAL_METRICS[withAnd];
+  return null;
+}
+function cleanDoi(raw) {
+  if (!raw) return "";
+  const m = raw.match(/10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/);
+  return m ? m[0].replace(/[.,;)\]]+$/, "") : "";
+}
+function buildSciHubUrl(doiOrUrl, mirror = "https://sci-hub.se") {
+  const base = (mirror || "https://sci-hub.se").trim().replace(/\/+$/, "");
+  const doi = cleanDoi(doiOrUrl);
+  if (doi) {
+    return `${base}/${doi}`;
+  }
+  const cleanUrl = (doiOrUrl || "").trim();
+  if (/^https?:\/\//i.test(cleanUrl)) {
+    return `${base}/${cleanUrl}`;
+  }
+  return base;
+}
+async function fetchJsonSafe(url, timeoutMs = 8e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" }
+    });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchJournalMetricsAndOa(params) {
+  const cleanedDoi = cleanDoi(params.doi || "");
+  const cacheKey = cleanedDoi || normalizeJournalName(params.journal || params.title || "");
+  if (!cacheKey) return null;
+  try {
+    const cached = await loadCachedJournalMetrics(cacheKey);
+    if (cached && (!params.easyScholarKey || cached.ifSource === "easyscholar")) {
+      return cached;
+    }
+  } catch {
+  }
+  let journalName = (params.journal || "").trim();
+  let issn = (params.issn || "").trim();
+  let resolvedDoi = cleanedDoi;
+  let citedByCount;
+  let oaPdfUrl;
+  let openAlex2yr;
+  let hIndex;
+  if (resolvedDoi) {
+    const cr = await fetchJsonSafe(`https://api.crossref.org/works/${encodeURIComponent(resolvedDoi)}`);
+    const msg = cr?.message;
+    if (msg) {
+      if (!issn && Array.isArray(msg.ISSN) && msg.ISSN[0]) issn = String(msg.ISSN[0]);
+      if (!journalName && Array.isArray(msg["container-title"]) && msg["container-title"][0]) {
+        journalName = String(msg["container-title"][0]);
+      }
+      if (typeof msg["is-referenced-by-count"] === "number") {
+        citedByCount = msg["is-referenced-by-count"];
+      }
+    }
+  } else if (params.title && params.title.length > 10) {
+    const cr = await fetchJsonSafe(
+      `https://api.crossref.org/works?query.title=${encodeURIComponent(params.title.slice(0, 140))}&rows=1`
+    );
+    const first = cr?.message?.items?.[0];
+    if (first?.DOI) {
+      const candidateTitle = String(first.title?.[0] || "").toLowerCase();
+      const targetWords = params.title.toLowerCase().split(/\W+/).filter((w) => w.length > 4);
+      const hitCount = targetWords.filter((w) => candidateTitle.includes(w)).length;
+      if (targetWords.length > 0 && hitCount / targetWords.length >= 0.55) {
+        resolvedDoi = cleanDoi(String(first.DOI));
+        if (!issn && Array.isArray(first.ISSN) && first.ISSN[0]) issn = String(first.ISSN[0]);
+        if (!journalName && Array.isArray(first["container-title"]) && first["container-title"][0]) {
+          journalName = String(first["container-title"][0]);
+        }
+        if (typeof first["is-referenced-by-count"] === "number") {
+          citedByCount = first["is-referenced-by-count"];
+        }
+      }
+    }
+  }
+  const oaPromise = resolvedDoi ? fetchJsonSafe(`https://api.unpaywall.org/v2/${encodeURIComponent(resolvedDoi)}?email=papermentor@example.org`) : Promise.resolve(null);
+  const openAlexUrl = issn ? `https://api.openalex.org/sources/issn:${encodeURIComponent(issn)}?select=id,display_name,summary_stats,works_count,cited_by_count&mailto=papermentor@example.org` : journalName ? `https://api.openalex.org/sources?search=${encodeURIComponent(journalName)}&per-page=1&select=id,display_name,summary_stats&mailto=papermentor@example.org` : "";
+  const openAlexPromise = openAlexUrl ? fetchJsonSafe(openAlexUrl) : Promise.resolve(null);
+  const easyPromise = params.easyScholarKey?.trim() && journalName ? fetchJsonSafe(
+    `https://www.easyscholar.cc/open/getPublicationRank?secretKey=${encodeURIComponent(params.easyScholarKey.trim())}&publicationName=${encodeURIComponent(journalName)}`
+  ) : Promise.resolve(null);
+  const [unpaywallData, oaSourceRaw, easyData] = await Promise.all([
+    oaPromise,
+    openAlexPromise,
+    easyPromise
+  ]);
+  if (unpaywallData?.best_oa_location?.url_for_pdf) {
+    oaPdfUrl = String(unpaywallData.best_oa_location.url_for_pdf);
+  }
+  const oaSource = oaSourceRaw?.results ? oaSourceRaw.results[0] : oaSourceRaw;
+  if (oaSource?.summary_stats) {
+    if (typeof oaSource.summary_stats["2yr_mean_citedness"] === "number") {
+      openAlex2yr = Math.round(oaSource.summary_stats["2yr_mean_citedness"] * 10) / 10;
+    }
+    if (typeof oaSource.summary_stats.h_index === "number") {
+      hIndex = oaSource.summary_stats.h_index;
+    }
+    if (!journalName && oaSource.display_name) {
+      journalName = String(oaSource.display_name);
+    }
+  }
+  const curated = lookupCuratedJournal(journalName);
+  let impactFactor = curated?.if ?? openAlex2yr;
+  let ifSource = curated ? "curated_jcr" : "openalex_2yr";
+  let jcrQuartile = curated?.jcr;
+  let casQuartile = curated?.cas;
+  const officialRank = easyData?.data?.officialRank?.all;
+  if (officialRank && typeof officialRank === "object") {
+    const sciif = parseFloat(String(officialRank.sciif || ""));
+    if (Number.isFinite(sciif) && sciif > 0) {
+      impactFactor = Math.round(sciif * 10) / 10;
+      ifSource = "easyscholar";
+    }
+    if (typeof officialRank.sci === "string" && /^Q[1-4]$/i.test(officialRank.sci.trim())) {
+      jcrQuartile = officialRank.sci.trim().toUpperCase();
+    }
+    if (typeof officialRank.sciUp === "string" && officialRank.sciUp.trim()) {
+      casQuartile = `中科院${officialRank.sciUp.trim()}`;
+    } else if (typeof officialRank.sciBase === "string" && officialRank.sciBase.trim()) {
+      casQuartile = `中科院${officialRank.sciBase.trim()}`;
+    }
+  }
+  const metrics = {
+    journal: journalName || params.journal || "Unknown Journal",
+    issn: issn || void 0,
+    impactFactor,
+    ifSource,
+    jcrQuartile,
+    casQuartile,
+    hIndex,
+    citedByCount,
+    oaPdfUrl,
+    resolvedDoi: resolvedDoi || void 0,
+    updatedAt: Date.now()
+  };
+  try {
+    await saveCachedJournalMetrics(cacheKey, metrics);
+  } catch {
+  }
+  return metrics;
+}
+
+// src/lib/authorProfile.ts
+function escapeXml2(str) {
+  return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function extractInitials(name) {
+  const parts = String(name || "PI").replace(/[,.;:]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "PI";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+function generateAuthorMonogramSvgDataUrl(name, accentHex = "0D9488", bgHex = "0F172A") {
+  const ac = accentHex.replace(/^#/, "");
+  const bg = bgHex.replace(/^#/, "");
+  const initials = escapeXml2(extractInitials(name));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#${bg}"/>
+        <stop offset="100%" stop-color="#${ac}"/>
+      </linearGradient>
+    </defs>
+    <rect width="320" height="320" rx="160" fill="url(#g)"/>
+    <circle cx="160" cy="160" r="142" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="4"/>
+    <text x="160" y="182" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="112" font-weight="700" fill="#FFFFFF" letter-spacing="4">${initials}</text>
+    <text x="160" y="252" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="rgba(255,255,255,0.82)">CORRESPONDING AUTHOR</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+async function fetchJsonSafe2(url, headers = {}, timeoutMs = 8e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json", ...headers }
+    });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchImageUrlToDataUrl(imageUrl) {
+  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return void 0;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7e3);
+  try {
+    const resp = await fetch(imageUrl, { signal: controller.signal });
+    if (!resp.ok) return void 0;
+    const blob = await resp.blob();
+    if (!blob.type.startsWith("image/")) return void 0;
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : void 0);
+      reader.onerror = () => resolve(void 0);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return void 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchCorrespondingAuthorProfile(paper, themeAccent = "0D9488", themePrimary = "0F172A") {
+  const domCorr = paper.correspondingAuthors?.[0];
+  let name = domCorr?.name || paper.authors?.[paper.authors.length - 1] || "Corresponding Author";
+  let email = domCorr?.email;
+  let orcid = domCorr?.orcid;
+  let affiliation = domCorr?.affiliation;
+  let openAlexId;
+  let hIndex;
+  let citedByCount;
+  let worksCount;
+  let researchTopics = [];
+  const bioHighlights = [];
+  const profileLinks = [];
+  let photoUrl;
+  let photoDataUrl;
+  const pushLink = (label, url) => {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (profileLinks.some((l) => l.url === url)) return;
+    profileLinks.push({ label, url });
+  };
+  const doi = cleanDoi(paper.doi || "");
+  let oaAuthorIdUrl = "";
+  if (doi) {
+    const work = await fetchJsonSafe2(
+      `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(doi)}?select=authorships&mailto=papermentor@example.org`
+    );
+    const authorships = Array.isArray(work?.authorships) ? work.authorships : [];
+    const corrAuth = authorships.find((a) => a?.is_corresponding) || authorships.find(
+      (a) => a?.author?.display_name && name && String(a.author.display_name).toLowerCase().includes(name.split(/[\s,]+/)[0].toLowerCase())
+    ) || authorships[authorships.length - 1];
+    if (corrAuth) {
+      if (corrAuth.author?.display_name) name = String(corrAuth.author.display_name);
+      if (corrAuth.author?.id) oaAuthorIdUrl = String(corrAuth.author.id);
+      if (!orcid && corrAuth.author?.orcid) {
+        const m = String(corrAuth.author.orcid).match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i);
+        if (m) orcid = m[0];
+      }
+      if (!affiliation && Array.isArray(corrAuth.institutions) && corrAuth.institutions[0]?.display_name) {
+        affiliation = String(corrAuth.institutions[0].display_name);
+      }
+    }
+  }
+  let wikiUrl = "";
+  const authorQueryUrl = oaAuthorIdUrl ? `https://api.openalex.org/authors/${encodeURIComponent(oaAuthorIdUrl.split("/").pop() || "")}?mailto=papermentor@example.org` : orcid ? `https://api.openalex.org/authors/https://orcid.org/${encodeURIComponent(orcid)}?mailto=papermentor@example.org` : "";
+  if (authorQueryUrl) {
+    const author = await fetchJsonSafe2(authorQueryUrl);
+    if (author?.id) {
+      openAlexId = String(author.id).split("/").pop();
+      pushLink("OpenAlex 学者主页", String(author.id));
+      if (author.summary_stats?.h_index !== void 0) hIndex = Number(author.summary_stats.h_index);
+      if (typeof author.cited_by_count === "number") citedByCount = author.cited_by_count;
+      if (typeof author.works_count === "number") worksCount = author.works_count;
+      if (author.ids?.wikipedia) wikiUrl = String(author.ids.wikipedia);
+      if (!orcid && author.orcid) {
+        const m = String(author.orcid).match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i);
+        if (m) orcid = m[0];
+      }
+      if (Array.isArray(author.topics)) {
+        researchTopics = author.topics.slice(0, 4).map((t) => String(t?.display_name || "").trim()).filter(Boolean);
+      }
+      if (Array.isArray(author.affiliations)) {
+        const affItems = author.affiliations.slice(0, 4);
+        for (const af of affItems) {
+          const instName = af?.institution?.display_name;
+          const yrs = Array.isArray(af?.years) ? af.years : [];
+          if (instName) {
+            if (!affiliation) affiliation = String(instName);
+            const yrSpan = yrs.length > 0 ? ` (${Math.min(...yrs)}–${Math.max(...yrs)})` : "";
+            bioHighlights.push(`曾/现任教或就职于 ${instName}${yrSpan}`);
+          }
+        }
+      }
+    }
+  }
+  if (orcid) {
+    pushLink(`ORCID (${orcid})`, `https://orcid.org/${orcid}`);
+    const [person, employments] = await Promise.all([
+      fetchJsonSafe2(`https://pub.orcid.org/v3.0/${orcid}/person`),
+      fetchJsonSafe2(`https://pub.orcid.org/v3.0/${orcid}/employments`)
+    ]);
+    const bioContent = person?.biography?.content;
+    if (typeof bioContent === "string" && bioContent.trim()) {
+      bioHighlights.unshift(bioContent.trim().replace(/\s+/g, " ").slice(0, 220));
+    }
+    const rUrls = person?.["researcher-urls"]?.["researcher-url"] || [];
+    for (const u of rUrls.slice(0, 3)) {
+      const label = String(u?.["url-name"] || "课题组/个人主页").trim();
+      const value = String(u?.url?.value || "").trim();
+      if (value) pushLink(label, value);
+    }
+    const empGroups = employments?.["affiliation-group"] || [];
+    for (const g of empGroups.slice(0, 3)) {
+      const s = g?.summaries?.[0]?.["employment-summary"];
+      const org = s?.organization?.name;
+      const role = s?.["role-title"];
+      const startY = s?.["start-date"]?.year?.value;
+      const endY = s?.["end-date"]?.year?.value || "至今";
+      if (org) {
+        const line = `${role ? role + "，" : ""}${org}${startY ? ` (${startY}–${endY})` : ""}`;
+        if (!bioHighlights.some((b) => b.includes(org))) {
+          bioHighlights.push(line);
+        }
+      }
+    }
+  }
+  if (wikiUrl) {
+    pushLink("Wikipedia 简介", wikiUrl);
+    const titleSlug = wikiUrl.split("/wiki/").pop();
+    if (titleSlug) {
+      const wikiSum = await fetchJsonSafe2(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${titleSlug}`
+      );
+      if (wikiSum?.thumbnail?.source) {
+        photoUrl = String(wikiSum.thumbnail.source);
+        photoDataUrl = await fetchImageUrlToDataUrl(photoUrl);
+      }
+    }
+  }
+  pushLink(
+    "Google Scholar 检索",
+    `https://scholar.google.com/scholar?q=${encodeURIComponent(name + (affiliation ? " " + affiliation : ""))}`
+  );
+  if (bioHighlights.length === 0) {
+    bioHighlights.push(
+      affiliation ? `现任/所属机构：${affiliation}，为本文通讯作者。` : "本文通讯作者（可点击右侧链接查看完整学术履历与代表作）。"
+    );
+  }
+  if (!photoDataUrl) {
+    photoDataUrl = generateAuthorMonogramSvgDataUrl(name, themeAccent, themePrimary);
+  }
+  return {
+    name,
+    affiliation,
+    email,
+    orcid,
+    openAlexId,
+    hIndex,
+    citedByCount,
+    worksCount,
+    researchTopics,
+    bioHighlights: bioHighlights.slice(0, 5),
+    profileLinks: profileLinks.slice(0, 5),
+    photoUrl,
+    photoDataUrl
+  };
+}
+
 // src/lib/literature.ts
 var PUBMED_STOP_WORDS = /* @__PURE__ */ new Set([
   "the",
@@ -62477,96 +63028,91 @@ async function normalizeImageToPngDataUrl(rawUrlOrDataUrl) {
     return null;
   }
 }
-function safeParseJsonObject(rawText) {
-  const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
-    }
-    throw new Error("模型返回内容不是有效的 JSON 结构，请重试生成。");
-  }
-}
-function chunkArray(arr, size) {
-  const out = [];
-  for (let i = 0; i < arr.length; i += size) {
-    out.push(arr.slice(i, i + size));
-  }
-  return out;
-}
-function clampBullets(raw, maxCount = 4) {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((x) => String(x || "").replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean).slice(0, maxCount);
-}
-var ALLOWED_GLYPHS = /* @__PURE__ */ new Set([
-  "cell_membrane",
-  "nucleus",
-  "gene_dna",
-  "protein_complex",
-  "receptor_channel",
-  "mitochondria",
-  "vesicle_exosome",
-  "microbe_virus",
-  "small_molecule",
-  "pathway_arrow_cycle"
-]);
-function sanitizeDiagramSpec(raw, diagramKind, fallbackTitle) {
-  const rawStages = Array.isArray(raw?.stages) ? raw.stages.slice(0, 5) : [];
-  const stages = rawStages.length >= 2 ? rawStages.map((s, idx) => ({
-    stepNumber: Number(s?.stepNumber) || idx + 1,
-    title: String(s?.title || `调控节点 ${idx + 1}`).trim(),
-    subtitle: String(s?.subtitle || "").trim(),
-    glyph: ALLOWED_GLYPHS.has(String(s?.glyph)) ? s.glyph : "protein_complex",
-    highlightColor: typeof s?.highlightColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(s.highlightColor) ? s.highlightColor : void 0,
-    keyEntities: Array.isArray(s?.keyEntities) ? s.keyEntities.map((e) => String(e || "").trim()).filter(Boolean).slice(0, 3) : [],
-    outcomeBadge: String(s?.outcomeBadge || "关键调控").trim()
-  })) : [
-    {
-      stepNumber: 1,
-      title: "上游信号输入",
-      subtitle: "Upstream Trigger",
-      glyph: "receptor_channel",
-      keyEntities: ["Stimulus", "Sensor"],
-      outcomeBadge: "信号识别"
-    },
-    {
-      stepNumber: 2,
-      title: "核心机制传导",
-      subtitle: "Core Pathway",
-      glyph: "protein_complex",
-      keyEntities: ["Complex", "Target"],
-      outcomeBadge: "级联调控"
-    },
-    {
-      stepNumber: 3,
-      title: "表型功能重塑",
-      subtitle: "Functional Output",
-      glyph: "pathway_arrow_cycle",
-      keyEntities: ["Gene", "Phenotype"],
-      outcomeBadge: "生物学效应"
-    }
-  ];
-  return {
-    diagramKind,
-    title: String(raw?.title || fallbackTitle).trim(),
-    subtitle: String(raw?.subtitle || "由 PaperMentor 根据论文证据链自动绘制").trim(),
-    stages,
-    bottomTakeaway: String(
-      raw?.bottomTakeaway || "通过核心信号轴协同调控，揭示关键分子机制与潜在干预窗口。"
-    ).trim()
+function buildOrderedFigureSequence(mainFigures, suppFigures, paragraphs = []) {
+  const normFig = (label) => {
+    const m = String(label || "").match(/fig(?:ure)?\.?\s*(\d+)/i);
+    return m ? "fig" + m[1] : "";
   };
+  const inferLinked = (sf) => {
+    if (sf.linkedMainFigureLabel) return normFig(sf.linkedMainFigureLabel);
+    const shortLabel = sf.label.replace(/\s+/g, "\\s+");
+    const re = new RegExp(shortLabel, "i");
+    for (const p of paragraphs) {
+      if (re.test(p.text || "")) {
+        const mm = p.text.match(/\bFig(?:ure)?\.?\s*(\d+)/i);
+        if (mm?.[1]) return "fig" + mm[1];
+      }
+    }
+    return "";
+  };
+  const buckets = /* @__PURE__ */ new Map();
+  const unlinked = [];
+  const mainKeys = new Set(mainFigures.map((m) => normFig(m.label || "Fig. " + m.number)));
+  for (const sf of suppFigures) {
+    const key = inferLinked(sf);
+    if (key && mainKeys.has(key)) {
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(sf);
+    } else {
+      unlinked.push(sf);
+    }
+  }
+  const ordered = [];
+  for (const mf of mainFigures) {
+    const key = normFig(mf.label || "Fig. " + mf.number);
+    ordered.push({
+      kind: "main_figure",
+      id: mf.id,
+      label: mf.label || "Fig. " + mf.number,
+      caption: mf.caption || mf.title || mf.label,
+      imageUrl: mf.highResUrl || mf.thumbUrl
+    });
+    for (const sf of buckets.get(key) || []) {
+      ordered.push({
+        kind: "supp_figure",
+        id: sf.id,
+        label: sf.label,
+        caption: sf.caption || sf.label,
+        imageUrl: sf.imageUrl,
+        dataUrl: sf.dataUrl,
+        sourceTitle: sf.sourceTitle,
+        linkedMainFigureLabel: mf.label
+      });
+    }
+  }
+  for (const sf of unlinked) {
+    ordered.push({
+      kind: "supp_figure",
+      id: sf.id,
+      label: sf.label,
+      caption: sf.caption || sf.label,
+      imageUrl: sf.imageUrl,
+      dataUrl: sf.dataUrl,
+      sourceTitle: sf.sourceTitle,
+      linkedMainFigureLabel: sf.linkedMainFigureLabel
+    });
+  }
+  return ordered;
 }
-function collectFigureParagraphMentions(paper, label) {
-  const numMatch = label.match(/(\d+)/);
-  if (!numMatch) return "";
-  const num = numMatch[1];
-  const isSupp = /supp|extended/i.test(label);
-  const re = isSupp ? new RegExp(`(?:Extended\\s+Data|Supplementary)\\s+Fig(?:ure)?\\.?\\s*${num}\\b|Fig\\.?\\s*S${num}\\b`, "i") : new RegExp(`\\bFig(?:ure)?\\.?\\s*${num}[a-zA-Z]?\\b`, "i");
-  const hits = (paper.paragraphs || []).filter((p) => re.test(p.text)).slice(0, 3).map((p) => `[${p.sectionTitle}] ${p.text.slice(0, 320)}`);
-  return hits.join("\n");
+function safeJsonParse(raw) {
+  const s = raw.trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = fence?.[1] ? fence[1].trim() : (() => {
+    const start = s.indexOf("{");
+    const end = s.lastIndexOf("}");
+    return start >= 0 && end > start ? s.slice(start, end + 1) : s;
+  })();
+  return JSON.parse(body);
+}
+function fallbackLegendPoints(caption) {
+  const clean = String(caption || "").replace(/\s+/g, " ").trim();
+  if (!clean) return ["结合左侧高清图表与正文结果进行实验逻辑解读。"];
+  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 18);
+  return sentences.slice(0, 4).map((s) => s.length > 110 ? s.slice(0, 107) + "…" : s);
+}
+function clampList(arr, maxLen) {
+  if (!Array.isArray(arr)) return [];
+  return arr.map((x) => String(x || "").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, maxLen);
 }
 async function generateAcademicPptDeck(opts) {
   const {
@@ -62580,357 +63126,219 @@ async function generateAcademicPptDeck(opts) {
     signal,
     onProgress
   } = opts;
-  onProgress?.("正在检索原文引文与 PubMed 关联背景文献...", 10);
-  const relatedLiterature = await fetchRelatedBackgroundLiterature(
-    paper,
-    overviewMarkdown,
-    signal
-  );
-  onProgress?.("正在梳理主图并筛选正文高频关联附图...", 22);
+  const palette = PPT_THEMES[theme] || PPT_THEMES.navy;
+  onProgress?.("正在识别通讯作者履历、照片与全部主/附图...", 10);
+  const [relatedLiterature, authorProfile, suppFigures] = await Promise.all([
+    fetchRelatedBackgroundLiterature(paper, overviewMarkdown, signal).catch(() => []),
+    fetchCorrespondingAuthorProfile(paper, palette.accent, palette.primary),
+    extractKeySupplementaryFigures(paper, tabId, signal, 16).catch(() => [])
+  ]);
   const mainFigures = (paper.figures || []).filter(
     (f) => !isSupplementaryFigureLabel(f.label, f.caption)
   );
-  const suppFigures = await extractKeySupplementaryFigures(
-    paper,
-    tabId,
-    signal,
-    5
+  const orderedFigures = buildOrderedFigureSequence(
+    mainFigures,
+    suppFigures,
+    paper.paragraphs || []
   );
-  onProgress?.("AI 正在策划学术 PPT 逻辑骨架、背景文献综述与机制卡通图...", 35);
-  const litBlock = relatedLiterature.length ? relatedLiterature.map(
-    (item, i) => `[LIT-${i + 1}] (${item.relevanceTag || item.source}) ${item.title} | ${item.journal || "Journal"} (${item.year || "N/A"}) | ${item.doi ? `DOI:${item.doi}` : item.url || ""}
-摘要/引文片段: ${item.abstractSnippet || item.title}`
-  ).join("\n\n") : "（当前页面未检索到外部关联文献列表，请严格基于本文 Abstract 与 Introduction 进行背景总结，不得编造任何文献编号或虚构 DOI。）";
-  const overviewSummary = overviewMarkdown ? `
-【已解析全局骨架导读】
-${overviewMarkdown.slice(0, 2200)}
-` : "";
-  const stage1SystemPrompt = `你是一位在 Nature/Cell 顶刊组会汇报中极具水准的生命科学博导，擅长制作高级、简洁、逻辑严密、数据零编造的学术 Presentation PPT 与每页演讲稿。
-请输出严格合法的 JSON 对象（不要使用 markdown 代码块以外的多余文字）。
-
-关键约束：
-1. 每页 actionTitle 必须是一句有观点、高度凝练的中文结论句（14~26字），绝不能只写“背景”或“结果1”。
-2. 每页 bullets 最多 4 条，每条简明扼要（15~32字），保留精确英文基因名/通路名/关键数值。
-3. **绝对真实引用约束**：backgroundLiteratureSlide.literaturePoints 只能引用下方提供的真实文献 [LIT-1], [LIT-2]...（用 litIndex 指定 1-based 编号）。严禁自己编造任何参考文献、作者或 DOI！如果没有 [LIT-N]，literaturePoints 留空数组 []。
-4. 两张机制模式图（backgroundCartoonSlide 与 workingModelCartoonSlide）的 diagramSpec.stages 包含 3~4 个递增阶段，每个 stage 必须选择以下 glyph 之一：
-   "cell_membrane" | "nucleus" | "gene_dna" | "protein_complex" | "receptor_channel" | "mitochondria" | "vesicle_exosome" | "microbe_virus" | "small_molecule" | "pathway_arrow_cycle"
-   keyEntities 每阶段最多 3 个短词（<=16字符），outcomeBadge 4~10字。
-5. **每一页必须生成 speakerNotes（200~320字自然流利中文演讲口播备注）**：像你在组会上边翻页边口头讲解一样，包含承上启下过渡语、核心机制/数据阐释和提问亮点提示。`;
-  const stage1UserPrompt = `【目标论文原文上下文】
-${buildCondensedPaperContext(paper, 8800)}
-${overviewSummary}
-${attachmentsDigest ? `
-【审稿/附属材料补充信息】
-${attachmentsDigest.slice(0, 2e3)}
-` : ""}
-【已真实抓取的相关背景文献池（仅限从中引用）】
-${litBlock}
-
-请生成以下 JSON Schema：
+  onProgress?.("AI 正在生成封面、通讯作者简介、内容总览四象限与致谢页...", 30);
+  let s1 = {};
+  try {
+    const rawS1 = await streamLlmCompletion({
+      settings,
+      signal,
+      temperature: 0.25,
+      jsonMode: true,
+      messages: [
+        {
+          role: "system",
+          content: `你是资深生命科学顶刊组会导师。请严格基于真实论文与作者数据输出合法 JSON（不要多余文字）：
 {
-  "coverSubtitle": "中文副标题（研究核心定位与期刊年份）",
-  "coverTakeaway": "一句话概括本文突破（25~45字）",
-  "coverSpeakerNotes": "封面页200~300字演讲开场白备注",
-  "backgroundLiteratureSlide": {
-    "actionTitle": "背景文献综述结论式标题",
-    "subtitle": "从已知到未知：领域现状与尚未解决的关键科学痛点",
-    "bullets": ["核心背景痛点1", "痛点2", "本文切入点"],
-    "literaturePoints": [
-      { "litIndex": 1, "point": "该背景要点提炼(12~20字)", "evidenceSummary": "该文献揭示的支撑依据(20~42字)" }
-    ],
-    "highlightCallout": "领域知识缺口一句话总结",
-    "speakerNotes": "背景文献页200~320字口播备注"
+  "coverSubtitle": "一句凝练中文副标题（16-28字）",
+  "coverSpeakerNotes": "第1页开场白话术（120-200字）",
+  "authorBioTitle": "通讯作者简介页标题（如：通讯作者及课题组研究方向）",
+  "authorBioHighlights": ["精炼中文履历要点1（绝不编造未给出的经历）", "要点2", "要点3"],
+  "authorSpeakerNotes": "第2页介绍通讯作者与研究背景的口述话术（120-200字）",
+  "overviewTitle": "第3页内容总览标题（凝练总结本研究定位）",
+  "overviewQuadrants": {
+    "progress": ["当前领域研究进展/痛点1", "要点2", "要点3"],
+    "conclusions": ["本文核心结论1", "要点2", "要点3"],
+    "methods": ["主要研究方法与技术1", "要点2", "要点3"],
+    "limitations": ["本文局限性/未解问题1", "要点2"]
   },
-  "backgroundCartoonSlide": {
-    "actionTitle": "背景机制推演与本文核心科学假设",
-    "subtitle": "上游线索 -> 待解黑箱 -> 本文假设",
-    "bullets": ["假设要点1", "假设要点2"],
-    "diagramSpec": {
-      "diagramKind": "background_hypothesis",
-      "title": "背景脉络与待解科学问题模式图",
-      "subtitle": "基于既往文献构建的假说推演链条",
-      "stages": [
-        { "stepNumber": 1, "title": "阶段标题", "subtitle": "英文副标", "glyph": "cell_membrane", "keyEntities": ["Entity1", "Entity2"], "outcomeBadge": "已知基础" }
-      ],
-      "bottomTakeaway": "待验证的核心科学假说总结"
-    },
-    "speakerNotes": "背景卡通机制图200~320字口播备注"
-  },
-  "researchDesignSlide": {
-    "actionTitle": "多维度研究思路与核心实验设计",
-    "subtitle": "从表型筛选、分子机制到功能验证的闭环架构",
-    "bullets": ["研究体系/模型", "核心筛选或组学技术", "关键功能增益/缺失验证", "临床或体内转化验证"],
-    "highlightCallout": "研究策略逻辑亮点",
-    "speakerNotes": "研究设计页200~320字口播备注"
-  },
-  "workingModelCartoonSlide": {
-    "actionTitle": "本研究揭示的全新分子作用机制全景模型",
-    "subtitle": "Full Working Model",
-    "bullets": ["机制核心枢纽", "关键调控因果链与生物学表型重塑"],
-    "diagramSpec": {
-      "diagramKind": "final_working_model",
-      "title": "本研究作用机制模式图 (Working Model)",
-      "subtitle": "分子相互作用与下游信号通路因果链",
-      "stages": [
-        { "stepNumber": 1, "title": "触发/分子事件", "subtitle": "Molecular Event", "glyph": "protein_complex", "keyEntities": ["MolA", "MolB"], "outcomeBadge": "核心发现" }
-      ],
-      "bottomTakeaway": "全文工作模型总结论"
-    },
-    "speakerNotes": "机制全景图220~340字详细口播备注"
-  },
-  "limitationsSlide": {
-    "actionTitle": "研究局限性、审稿焦点与未来研究展望",
-    "subtitle": "批判性思考与组会 Q&A 应对建议",
-    "bullets": ["科学严谨性与关键验证亮点", "潜在局限性1", "潜在局限性2", "后续延展方向或转化潜力"],
-    "highlightCallout": "组会答辩高频提问预判",
-    "speakerNotes": "总结与局限性页200~320字收尾口播备注"
+  "overviewSpeakerNotes": "第3页串讲研究进展、方法、结论与局限的讲稿（180-260字）",
+  "closingPrompts": ["延伸讨论问题1", "延伸讨论问题2", "延伸讨论问题3"],
+  "closingSpeakerNotes": "最后一页致谢与引导提问话术（100-160字）"
+}`
+        },
+        {
+          role: "user",
+          content: `【论文原文】
+${buildCondensedPaperContext(paper, 8500)}
+${overviewMarkdown ? "\n【已解析导读】\n" + overviewMarkdown.slice(0, 1800) : ""}
+${attachmentsDigest ? "\n【附属材料摘要】\n" + attachmentsDigest.slice(0, 1200) : ""}
+
+【已采集的通讯作者真实信息】
+姓名: ${authorProfile.name}
+机构: ${authorProfile.affiliation || "未知"}
+h-index: ${authorProfile.hIndex ?? "未知"} | 被引: ${authorProfile.citedByCount ?? "未知"}
+方向: ${authorProfile.researchTopics.join(", ") || "未知"}
+履历原文: ${authorProfile.bioHighlights.join(" | ")}`
+        }
+      ]
+    });
+    s1 = safeJsonParse(rawS1);
+  } catch {
+    s1 = {};
   }
-}`;
-  const stage1Raw = await streamLlmCompletion({
-    settings,
-    messages: [
-      { role: "system", content: stage1SystemPrompt },
-      { role: "user", content: stage1UserPrompt }
-    ],
-    jsonMode: true,
-    temperature: 0.25,
-    signal
+  const finalAuthorProfile = {
+    ...authorProfile,
+    bioHighlights: clampList(s1.authorBioHighlights, 5).length > 0 ? clampList(s1.authorBioHighlights, 5) : authorProfile.bioHighlights,
+    photoDataUrl: authorProfile.photoDataUrl || generateAuthorMonogramSvgDataUrl(authorProfile.name, palette.accent, palette.primary)
+  };
+  const slides = [];
+  let slideIdx = 1;
+  slides.push({
+    slideId: "slide-cover",
+    slideIndex: slideIdx++,
+    kind: "cover",
+    sectionTag: `${paper.journal || "顶刊文献"} · ${paper.publishedDate || (/* @__PURE__ */ new Date()).getFullYear()}`,
+    actionTitle: paper.title || "PaperMentor 学术汇报",
+    subtitle: s1.coverSubtitle || "英文顶刊深度精读与全图表组会汇报",
+    bullets: [
+      paper.authors?.length ? `作者：${paper.authors.slice(0, 6).join(", ")}${paper.authors.length > 6 ? " et al." : ""}` : "",
+      paper.doi ? `DOI: ${paper.doi}` : ""
+    ].filter(Boolean),
+    speakerNotes: s1.coverSpeakerNotes || `各位老师、同学好！今天和大家分享发表在 ${paper.journal || "该期刊"} 上的最新研究《${paper.title}》。接下来我将从通讯作者背景、研究进展与核心结论、全部主图和附图逐页解析以及局限性讨论几个部分展开汇报。`
   });
-  const s1 = safeParseJsonObject(stage1Raw);
-  const allFigureInputs = [
-    ...mainFigures.map((fig) => ({
-      id: fig.id,
-      kind: "main_figure",
-      label: fig.label,
-      caption: fig.caption,
-      imageUrl: fig.highResUrl || fig.thumbUrl,
-      cachedExplanation: figures[fig.id],
-      mentions: collectFigureParagraphMentions(paper, fig.label)
-    })),
-    ...suppFigures.map((sf) => ({
-      id: sf.id,
-      kind: "supp_figure",
-      label: sf.label,
-      caption: sf.caption,
-      imageUrl: sf.imageUrl,
-      dataUrl: sf.dataUrl,
-      suppSourceTitle: sf.sourceTitle,
-      mentions: collectFigureParagraphMentions(paper, sf.label)
-    }))
-  ];
-  const figureBatches = chunkArray(allFigureInputs, 5);
-  const generatedFigureSlides = /* @__PURE__ */ new Map();
-  const overviewHintText = (overviewMarkdown || "").slice(0, 350) || paper.abstractText.slice(0, 350);
-  for (let bIdx = 0; bIdx < figureBatches.length; bIdx++) {
-    if (signal?.aborted) break;
-    const batch = figureBatches[bIdx];
-    const pct = Math.min(90, 56 + Math.round((bIdx + 1) / Math.max(1, figureBatches.length) * 32));
+  slides.push({
+    slideId: "slide-author",
+    slideIndex: slideIdx++,
+    kind: "author_background",
+    sectionTag: "背景介绍 · 通讯作者简介",
+    actionTitle: s1.authorBioTitle || `通讯作者：${finalAuthorProfile.name}`,
+    subtitle: finalAuthorProfile.affiliation || paper.journal || "研究团队背景",
+    bullets: finalAuthorProfile.bioHighlights,
+    authorProfile: finalAuthorProfile,
+    speakerNotes: s1.authorSpeakerNotes || `首先介绍一下本篇论文的通讯作者 ${finalAuthorProfile.name}${finalAuthorProfile.affiliation ? "（" + finalAuthorProfile.affiliation + "）" : ""}。页面右侧展示了团队主要研究方向与可点击学术履历链接，方便大家会后进一步查阅该课题组的系列工作。`
+  });
+  const q = s1.overviewQuadrants || {};
+  const overviewQuadrants = {
+    progress: clampList(q.progress, 4).length > 0 ? clampList(q.progress, 4) : ["基于本文 Introduction 总结当前领域进展与关键科学问题。"],
+    conclusions: clampList(q.conclusions, 4).length > 0 ? clampList(q.conclusions, 4) : ["请结合后续各主图页面查看定量证据支撑的核心结论。"],
+    methods: clampList(q.methods, 4).length > 0 ? clampList(q.methods, 4) : ["详细实验方法、试剂与可执行步骤可参见插件「方法拆解」页签。"],
+    limitations: clampList(q.limitations, 3).length > 0 ? clampList(q.limitations, 3) : ["需关注实验体系的生理相关性与跨模型外推验证。"]
+  };
+  slides.push({
+    slideId: "slide-overview",
+    slideIndex: slideIdx++,
+    kind: "paper_overview",
+    sectionTag: "论文内容分享 · 全文逻辑总览",
+    actionTitle: s1.overviewTitle || "领域进展、核心结论、技术路线与研究局限",
+    subtitle: "一页掌握整篇论文的科研定位与方法框架",
+    bullets: overviewQuadrants.conclusions,
+    overviewQuadrants,
+    speakerNotes: s1.overviewSpeakerNotes || "正式进入图表前，先用这一页快速梳理全文四大核心维度：左上角是领域现有进展与痛点，右上角是本文取得的核心结论，左下角列出本文关键技术路线，右下角则是作者及我们视角下的局限性。下面我们按主图与对应附图的顺序逐张拆解。"
+  });
+  const batchSize = 3;
+  for (let i = 0; i < orderedFigures.length; i += batchSize) {
+    const chunk = orderedFigures.slice(i, i + batchSize);
+    const pct = Math.min(92, Math.round(45 + (i + chunk.length) / Math.max(1, orderedFigures.length) * 45));
     onProgress?.(
-      `AI 正在提炼第 ${bIdx + 1}/${figureBatches.length} 批图表亮点（共 ${allFigureInputs.length} 张主/附图）...`,
+      `正在制作图表页 ${i + 1}-${i + chunk.length} / ${orderedFigures.length}（含 Legend 总结与口述话术）...`,
       pct
     );
-    const figBatchPrompt = batch.map(
-      (item, idx) => `### 图表 ${idx + 1} (figureId: "${item.id}")
-- 类型: ${item.kind === "main_figure" ? "主图 (Main Figure)" : `重要附图 (Supplementary / Extended Data · ${item.suppSourceTitle || ""})`}
-- 标签: ${item.label}
-- 图注 Caption: ${item.caption.slice(0, 750)}
-${item.cachedExplanation ? `- 已有图表精讲摘要:
-${item.cachedExplanation.slice(0, 550)}` : ""}
-${item.mentions ? `- 正文引用上下文:
-${item.mentions}` : ""}`
-    ).join("\n\n");
+    const chunkPrompt = chunk.map((item) => {
+      const preBreakdown = figures[item.id] ? `
+已有AI精讲：${figures[item.id].slice(0, 700)}` : "";
+      return `[FIG_ID: ${item.id}] | 类型: ${item.kind === "main_figure" ? "主图" : "附图"} | 标签: ${item.label}${item.linkedMainFigureLabel ? " (关联主图: " + item.linkedMainFigureLabel + ")" : ""}
+图注 Legend: ${item.caption.slice(0, 1400)}${preBreakdown}`;
+    }).join("\n\n---\n\n");
+    let parsedChunk = [];
     try {
-      const batchRaw = await streamLlmCompletion({
+      const rawChunk = await streamLlmCompletion({
         settings,
+        signal,
+        temperature: 0.2,
+        jsonMode: true,
         messages: [
           {
             role: "system",
-            content: `你是生命科学顶刊组会汇报专家。请为提供的每张图表分别生成一页结构严谨、结论准确无误的 PPT 页面规格（严禁遗漏任何 figureId，严禁编造原文不存在的统计学数值或对照条件）。
-输出合法 JSON:
+            content: `你是顶刊组会PPT策划专家。请为提供的每张 Figure（主图或附图）制作一页 PPT 的右侧 Legend 总结与演讲备注。
+只输出严格 JSON：
 {
   "slides": [
     {
-      "figureId": "与输入一致的 figureId",
-      "sectionTag": "例如 核心结果 · Fig. 1 或 关键验证 · Extended Data Fig. 2",
-      "actionTitle": "一句高度凝练的结论句(14~26字)",
-      "subtitle": "实验体系与关键对照组说明(12~26字)",
-      "bullets": ["子图关键发现1(16~34字)", "定量变化与统计显著性2", "直接推导的机制结论3"],
-      "highlightCallout": "本图 Take-home Message (16~32字)",
-      "speakerNotes": "200~320字自然连贯中文演讲备注：讲清为什么要做这组实验 -> 怎么看懂子图坐标和组间差异 -> 得出什么承上启下的结论"
+      "figureId": "与输入 FIG_ID 完全一致",
+      "actionTitle": "14-26字中文结论式标题（点出这张图证明了什么）",
+      "bullets": ["子图/Legend 核心要点1（保留 a/b/c 与精确数值）", "要点2", "要点3", "要点4"],
+      "highlightCallout": "一句话核心结论（<=34字）",
+      "speakerNotes": "【讲解思路】先说明实验目的 -> 按子图依次读出对照、坐标与趋势 -> 最后落到本图结论。
+【口述话术】180-280字自然流利中文讲稿。"
     }
   ]
 }`
           },
           {
             role: "user",
-            content: `论文标题: ${paper.title}
-研究背景与问题概览: ${overviewHintText}
+            content: `论文标题：${paper.title}
 
-请为以下图表生成 PPT 页面：
+请处理以下 ${chunk.length} 张图表：
 
-${figBatchPrompt}`
+${chunkPrompt}`
           }
-        ],
-        jsonMode: true,
-        temperature: 0.25,
-        signal
+        ]
       });
-      const parsedBatch = safeParseJsonObject(batchRaw);
-      for (const s of parsedBatch?.slides || []) {
-        if (s?.figureId) generatedFigureSlides.set(s.figureId, s);
-      }
+      const parsedObj = safeJsonParse(rawChunk);
+      if (Array.isArray(parsedObj?.slides)) parsedChunk = parsedObj.slides;
     } catch {
+      parsedChunk = [];
     }
-  }
-  onProgress?.("正在装配幻灯片预览与高质量矢量机制图...", 95);
-  const slides = [];
-  let slideIdx = 1;
-  const fallbackLeadSummary = s1.coverTakeaway || paper.abstractText.slice(0, 120) || "围绕关键分子靶点与生理表型揭示全新调控机理。";
-  slides.push({
-    slideId: "slide-cover",
-    slideIndex: slideIdx++,
-    kind: "cover",
-    sectionTag: "学术精读组会汇报",
-    actionTitle: paper.title || "学术论文汇报",
-    subtitle: s1.coverSubtitle || `${paper.journal || "顶刊文献"} ${paper.publishedDate ? `· ${paper.publishedDate}` : ""}`.trim(),
-    bullets: [
-      fallbackLeadSummary,
-      ...paper.authors.length ? [`作者团队：${paper.authors.slice(0, 4).join(", ")}${paper.authors.length > 4 ? " et al." : ""}`] : [],
-      ...paper.doi ? [`DOI: ${paper.doi}`] : []
-    ],
-    highlightCallout: s1.coverTakeaway || "",
-    speakerNotes: s1.coverSpeakerNotes || `各位老师、同学大家好，今天我为大家汇报发表在 ${paper.journal || "本期刊"} 上的研究文章《${paper.title}》。接下来我将从研究背景与相关文献脉络、核心科学假设、主要实验证据链以及作用机制模型四个方面展开分享。`
-  });
-  const rawLitPts = s1.backgroundLiteratureSlide?.literaturePoints || [];
-  const groundedLitPoints = [];
-  for (const pt of rawLitPts) {
-    const idx = Number(pt?.litIndex);
-    if (!Number.isFinite(idx) || idx < 1 || idx > relatedLiterature.length) continue;
-    const item = relatedLiterature[idx - 1];
-    const citeShort = `${item.journal || (item.source === "paper_ref" ? "Ref" : "PubMed")}${item.year ? ` (${item.year})` : ""}`;
-    groundedLitPoints.push({
-      point: String(pt.point || item.title.slice(0, 36)).trim(),
-      evidenceSummary: String(pt.evidenceSummary || item.abstractSnippet || item.title).slice(0, 110),
-      citationLabel: `[LIT-${idx}] ${citeShort}`,
-      doiOrUrl: item.doi ? `https://doi.org/${item.doi}` : item.url
-    });
-    if (groundedLitPoints.length >= 4) break;
-  }
-  if (groundedLitPoints.length === 0 && relatedLiterature.length > 0) {
-    for (let i = 0; i < Math.min(4, relatedLiterature.length); i++) {
-      const item = relatedLiterature[i];
-      groundedLitPoints.push({
-        point: item.title.slice(0, 48),
-        evidenceSummary: (item.abstractSnippet || item.relevanceTag || "相关背景支持文献").slice(0, 95),
-        citationLabel: `[LIT-${i + 1}] ${item.journal || "Ref"}${item.year ? ` (${item.year})` : ""}`,
-        doiOrUrl: item.doi ? `https://doi.org/${item.doi}` : item.url
+    for (const figItem of chunk) {
+      const ai = parsedChunk?.find((c) => c?.figureId === figItem.id) || {};
+      const legendPts = clampList(ai.bullets, 5).length > 0 ? clampList(ai.bullets, 5) : fallbackLegendPoints(figItem.caption);
+      slides.push({
+        slideId: `slide-fig-${figItem.id}-${slideIdx}`,
+        slideIndex: slideIdx++,
+        kind: figItem.kind,
+        sectionTag: figItem.kind === "main_figure" ? `核心结果 · 主图 ${figItem.label}` : `补充证据 · ${figItem.linkedMainFigureLabel ? figItem.linkedMainFigureLabel + " 关联附图" : "附图"} ${figItem.label}`,
+        actionTitle: ai.actionTitle || `${figItem.label} 核心实验结果与图注解析`,
+        bullets: legendPts,
+        legendSummaryPoints: legendPts,
+        highlightCallout: ai.highlightCallout || `围绕 ${figItem.label} 验证该实验模块的关键结论。`,
+        figureId: figItem.id,
+        figureLabel: figItem.label,
+        figureImageUrl: figItem.imageUrl,
+        figureDataUrl: figItem.dataUrl,
+        suppSourceTitle: figItem.sourceTitle,
+        linkedMainFigureLabel: figItem.linkedMainFigureLabel,
+        speakerNotes: ai.speakerNotes || `【讲解思路】先介绍 ${figItem.label} 回答什么科学问题，再按子图顺序指出实验组/对照组与趋势变化，最后概括核心结论。
+【原文图注参考】${figItem.caption.slice(0, 320)}`
       });
     }
   }
   slides.push({
-    slideId: "slide-bg-lit",
+    slideId: "slide-closing-qa",
     slideIndex: slideIdx++,
-    kind: "background_literature",
-    sectionTag: "研究背景 · 相关文献综述",
-    actionTitle: s1.backgroundLiteratureSlide?.actionTitle || "领域研究现状与亟待突破的核心科学痛点",
-    subtitle: s1.backgroundLiteratureSlide?.subtitle || "综合本文引言引文与 PubMed 关联文献",
-    bullets: clampBullets(s1.backgroundLiteratureSlide?.bullets, 4).length ? clampBullets(s1.backgroundLiteratureSlide?.bullets, 4) : [
-      "既往研究已初步揭示相关表型，但精细分子机制尚未完全阐明。",
-      "核心科学问题：调控因果链中的关键枢纽分子及作用方式是什么？"
+    kind: "closing_qa",
+    sectionTag: "致谢与交流 · Q&A",
+    actionTitle: "感谢聆听 · 欢迎提问与讨论",
+    subtitle: `${paper.title || ""}${paper.doi ? " · DOI: " + paper.doi : ""}`,
+    bullets: clampList(s1.closingPrompts, 3).length > 0 ? clampList(s1.closingPrompts, 3) : [
+      "本研究核心发现是否适用于更广泛的生理/病理模型？",
+      "关键对照实验是否存在潜在替代解释？",
+      "对我们课题组后续实验设计有哪些直接借鉴意义？"
     ],
-    literaturePoints: groundedLitPoints,
-    highlightCallout: s1.backgroundLiteratureSlide?.highlightCallout || "前期研究留下的因果断层正是本研究切入的突破口。",
-    speakerNotes: s1.backgroundLiteratureSlide?.speakerNotes || `在正式进入本文实验之前，我们先结合原文引言引文与 PubMed 检索到的关联文献梳理一下领域背景。现有研究虽然确立了宏观表型关联，但在微观分子因果机制层面仍存在关键盲区，这也直接引出了作者接下来要回答的核心科学问题。`
-  });
-  slides.push({
-    slideId: "slide-bg-cartoon",
-    slideIndex: slideIdx++,
-    kind: "background_cartoon",
-    sectionTag: "科学假设 · 机制推演模式图",
-    actionTitle: s1.backgroundCartoonSlide?.actionTitle || "基于前期证据链构建的核心科学假设",
-    subtitle: s1.backgroundCartoonSlide?.subtitle || "已知信号 -> 关键盲区 -> 研究假说",
-    bullets: clampBullets(s1.backgroundCartoonSlide?.bullets, 3),
-    diagramSpec: sanitizeDiagramSpec(
-      s1.backgroundCartoonSlide?.diagramSpec,
-      "background_hypothesis",
-      "研究背景与科学假说机制示意图"
-    ),
-    speakerNotes: s1.backgroundCartoonSlide?.speakerNotes || `这张概念示意卡通图浓缩了作者在课题起点处的逻辑推演：从左侧既有的上游背景信号出发，经过中间尚未解析的分子调控环节，最终假设该关键轴驱动了右侧观察到的核心生物学表型。`
-  });
-  slides.push({
-    slideId: "slide-design",
-    slideIndex: slideIdx++,
-    kind: "research_design",
-    sectionTag: "研究思路 · 实验体系与技术路线",
-    actionTitle: s1.researchDesignSlide?.actionTitle || "递进式实验体系验证完整因果链",
-    subtitle: s1.researchDesignSlide?.subtitle || "多层次模型与组学/生化手段整合",
-    bullets: clampBullets(s1.researchDesignSlide?.bullets, 4).length ? clampBullets(s1.researchDesignSlide?.bullets, 4) : ["多组学/筛选发现核心分子靶点", "生化互作与机制通路解析", "体内外功能缺失与回复验证"],
-    highlightCallout: s1.researchDesignSlide?.highlightCallout || "研究路线兼具相关性、充分性与必要性三重证据保障。",
-    speakerNotes: s1.researchDesignSlide?.speakerNotes || `为了检验上述假说，作者设计了一套层层递进的实验路线：首先利用高通量手段锁定关键分子，随后在体外和体内模型中结合功能缺失与增益实验，一步步排除混杂因素并确认因果关系。`
-  });
-  for (const figInput of allFigureInputs) {
-    const gen = generatedFigureSlides.get(figInput.id);
-    const cached = figInput.cachedExplanation || "";
-    const isMain = figInput.kind === "main_figure";
-    const cachedLines = cached ? cached.split(/\n+/).map((l) => l.replace(/^[-*#\d.)\s]+/, "").trim()).filter((l) => l.length > 8).slice(0, 4) : [];
-    const fallbackBullets = cachedLines.length ? cachedLines : [
-      `展示 ${figInput.label} 关键实验结果与对照设置`,
-      figInput.caption.slice(0, 120) || "请对照左侧原图坐标与组间趋势解读。"
-    ];
-    slides.push({
-      slideId: `slide-${figInput.id}`,
-      slideIndex: slideIdx++,
-      kind: figInput.kind,
-      sectionTag: gen?.sectionTag || (isMain ? `核心主图 · ${figInput.label}` : `关键附图 · ${figInput.label}`),
-      actionTitle: gen?.actionTitle || `${figInput.label}：关键实验验证与核心结果`,
-      subtitle: gen?.subtitle || (figInput.suppSourceTitle ? `来源：${figInput.suppSourceTitle}` : figInput.label),
-      bullets: clampBullets(gen?.bullets, 4).length ? clampBullets(gen?.bullets, 4) : fallbackBullets,
-      highlightCallout: gen?.highlightCallout || `${figInput.label} 为全文核心机制提供了关键实验支撑。`,
-      figureId: figInput.id,
-      figureLabel: figInput.label,
-      figureImageUrl: figInput.imageUrl,
-      figureDataUrl: figInput.dataUrl,
-      suppSourceTitle: figInput.suppSourceTitle,
-      speakerNotes: gen?.speakerNotes || (cached ? cached.slice(0, 300) : "") || `这一页我们看 ${figInput.label}。${figInput.caption.slice(0, 220)}。请大家重点关注图中各实验组与对照组的定量变化趋势，这直接支撑了该部分的核心结论。`
-    });
-  }
-  slides.push({
-    slideId: "slide-working-model",
-    slideIndex: slideIdx++,
-    kind: "working_model_cartoon",
-    sectionTag: "机制总结 · Working Model",
-    actionTitle: s1.workingModelCartoonSlide?.actionTitle || "本研究最终确立的分子调控工作模型",
-    subtitle: s1.workingModelCartoonSlide?.subtitle || "全文所有关键证据的机制闭环汇总",
-    bullets: clampBullets(s1.workingModelCartoonSlide?.bullets, 3),
-    diagramSpec: sanitizeDiagramSpec(
-      s1.workingModelCartoonSlide?.diagramSpec,
-      "final_working_model",
-      "核心作用机制全景模式图 (Working Model)"
-    ),
-    speakerNotes: s1.workingModelCartoonSlide?.speakerNotes || `汇总前面所有主图和重要附图的证据，我们用这张 Working Model 机制图总结全文核心贡献：清晰串起上游触发因素、核心分子事件与下游生物学表型改变，形成了完整的科学逻辑闭环。`
-  });
-  slides.push({
-    slideId: "slide-limitations",
-    slideIndex: slideIdx++,
-    kind: "limitations_future",
-    sectionTag: "总结与讨论 · 局限性与展望",
-    actionTitle: s1.limitationsSlide?.actionTitle || "研究亮点总结、实验局限性及未来延展方向",
-    subtitle: s1.limitationsSlide?.subtitle || "批判性评估与组会 Q&A 备考要点",
-    bullets: clampBullets(s1.limitationsSlide?.bullets, 4).length ? clampBullets(s1.limitationsSlide?.bullets, 4) : [
-      "多维度证实核心通路因果性，实验设计互为印证。",
-      "潜在后续课题：探索更大样本队列外推性及靶向干预转化窗口。"
-    ],
-    highlightCallout: s1.limitationsSlide?.highlightCallout || "组会高频追问方向：生理相关性、脱靶特异性验证及跨物种保守性。",
-    speakerNotes: s1.limitationsSlide?.speakerNotes || `最后，我们来客观评价一下这篇工作的学术贡献与潜在局限性。整体而言机制证据扎实，但在模型外推性与转化条件上仍有值得进一步深挖的问题。汇报到此结束，欢迎各位老师和同学批评指正并提问交流！`
+    speakerNotes: s1.closingSpeakerNotes || `以上就是《${paper.title}》全部主图、附图及核心逻辑的分享内容。非常感谢各位老师和同学的耐心聆听，接下来欢迎大家提出问题与建议，我们一起探讨交流！`
   });
   const totalWordCount = slides.reduce(
     (sum, s) => sum + s.actionTitle.length + s.bullets.join("").length + (s.speakerNotes || "").length,
     0
   );
-  onProgress?.("学术 PPT 生成完毕！", 100);
+  onProgress?.(`动态学术 PPT 生成完毕（共 ${slides.length} 页，覆盖全部 ${orderedFigures.length} 张图）！`, 100);
   return {
     deckTitle: paper.title || "PaperMentor 学术汇报",
-    subtitle: `${paper.journal || "学术文献"} · 共 ${slides.length} 页（含全主图、核心附图、背景文献综述与机制卡通图）`,
+    subtitle: `${paper.journal || "学术文献"} · 共 ${slides.length} 页（含通讯作者页、内容总览、${mainFigures.length} 主图 + ${suppFigures.length} 附图）`,
     theme,
     generatedAt: Date.now(),
     relatedLiterature,
@@ -63146,7 +63554,7 @@ async function buildPptxBinary(deck, paper) {
   const pptx = new PptxGenCtor();
   pptx.layout = "LAYOUT_WIDE";
   pptx.title = deck.deckTitle || "PaperMentor Academic Deck";
-  pptx.subject = deck.subtitle || "Generated by PaperMentor v0.4";
+  pptx.subject = deck.subtitle || "Generated by PaperMentor v0.5";
   pptx.author = "PaperMentor AI";
   const totalSlides = deck.slides.length;
   const paperTitle = paper?.title || deck.deckTitle || "PaperMentor Academic Deck";
@@ -63171,7 +63579,7 @@ async function buildPptxBinary(deck, paper) {
         fill: { color: palette.softBg },
         line: { color: palette.accent, pt: 1 }
       });
-      slide.addText("PaperMentor v0.4 · 学术精读PPT", {
+      slide.addText("PaperMentor v0.5 · 学术汇报PPT", {
         x: 0.96,
         y: 0.87,
         w: 2.63,
@@ -63233,6 +63641,367 @@ async function buildPptxBinary(deck, paper) {
       continue;
     }
     addHeaderFooterChrome(slide, pptx, palette, s, totalSlides, paperTitle);
+    if (s.kind === "author_background") {
+      const ap = s.authorProfile;
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 0.55,
+        y: 1.5,
+        w: 3.7,
+        h: 5.35,
+        rectRadius: 0.16,
+        fill: { color: palette.cardBg },
+        line: { color: palette.border, pt: 1.2 }
+      });
+      const avatarSrc = ap?.photoDataUrl || "";
+      let placedAvatar = false;
+      if (avatarSrc) {
+        try {
+          if (avatarSrc.startsWith("data:image/svg+xml") && typeof document !== "undefined") {
+            const svgText = decodeURIComponent(avatarSrc.split(",")[1] || "");
+            const pngUrl = await svgToPngDataUrl(svgText, 360, 360);
+            if (pngUrl) {
+              slide.addImage({ data: pngUrl, x: 1.35, y: 1.85, w: 2.1, h: 2.1 });
+              placedAvatar = true;
+            }
+          } else if (avatarSrc.startsWith("data:image/png") || avatarSrc.startsWith("data:image/jpeg")) {
+            slide.addImage({ data: avatarSrc, x: 1.35, y: 1.85, w: 2.1, h: 2.1, rounding: true });
+            placedAvatar = true;
+          } else if (typeof document !== "undefined") {
+            const norm = await normalizeImageToPngDataUrl(avatarSrc);
+            if (norm) {
+              const r = computeContainRect(norm.width, norm.height, 1.35, 1.85, 2.1, 2.1);
+              slide.addImage({ data: norm.dataUrl, x: r.x, y: r.y, w: r.w, h: r.h, rounding: true });
+              placedAvatar = true;
+            }
+          }
+        } catch {
+          placedAvatar = false;
+        }
+      }
+      if (!placedAvatar) {
+        slide.addShape(pptx.ShapeType.ellipse, {
+          x: 1.45,
+          y: 1.9,
+          w: 1.9,
+          h: 1.9,
+          fill: { color: palette.primary },
+          line: { color: palette.accent, pt: 2 }
+        });
+        const initials = (ap?.name || "PI").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() || "").join("");
+        slide.addText(initials || "PI", {
+          x: 1.45,
+          y: 1.9,
+          w: 1.9,
+          h: 1.9,
+          align: "center",
+          valign: "middle",
+          fontSize: 38,
+          bold: true,
+          color: "FFFFFF",
+          fontFace: "Segoe UI"
+        });
+      }
+      slide.addText(ap?.name || "Corresponding Author", {
+        x: 0.72,
+        y: 4.18,
+        w: 3.36,
+        h: 0.48,
+        align: "center",
+        fontSize: 16,
+        bold: true,
+        color: palette.primary,
+        fontFace: "Microsoft YaHei"
+      });
+      if (ap?.affiliation) {
+        slide.addText(ap.affiliation, {
+          x: 0.75,
+          y: 4.68,
+          w: 3.3,
+          h: 0.65,
+          align: "center",
+          fontSize: 11,
+          color: palette.textMuted,
+          fontFace: "Microsoft YaHei"
+        });
+      }
+      const statLine = [
+        ap?.hIndex !== void 0 ? `h-index: ${ap.hIndex}` : "",
+        ap?.citedByCount !== void 0 ? `被引: ${ap.citedByCount}` : "",
+        ap?.worksCount !== void 0 ? `论著: ${ap.worksCount}` : ""
+      ].filter(Boolean).join("  |  ");
+      if (statLine) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: 0.8,
+          y: 5.42,
+          w: 3.2,
+          h: 0.42,
+          rectRadius: 0.12,
+          fill: { color: palette.softBg },
+          line: { color: palette.accent, pt: 0.8 }
+        });
+        slide.addText(statLine, {
+          x: 0.84,
+          y: 5.44,
+          w: 3.12,
+          h: 0.38,
+          align: "center",
+          valign: "middle",
+          fontSize: 9.5,
+          bold: true,
+          color: palette.primary,
+          fontFace: "Microsoft YaHei"
+        });
+      }
+      if (ap?.email) {
+        slide.addText(`邮箱：${ap.email}`, {
+          x: 0.72,
+          y: 6.02,
+          w: 3.36,
+          h: 0.35,
+          align: "center",
+          fontSize: 9.5,
+          color: palette.textMuted,
+          fontFace: "Microsoft YaHei"
+        });
+      }
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 4.5,
+        y: 1.5,
+        w: 8.28,
+        h: 3.55,
+        rectRadius: 0.16,
+        fill: { color: palette.cardBg },
+        line: { color: palette.border, pt: 1.2 }
+      });
+      slide.addText("学术履历与研究方向", {
+        x: 4.78,
+        y: 1.68,
+        w: 7.7,
+        h: 0.36,
+        fontSize: 13.5,
+        bold: true,
+        color: palette.primary,
+        fontFace: "Microsoft YaHei"
+      });
+      const bioLines = (ap?.bioHighlights?.length ? ap.bioHighlights : s.bullets).slice(0, 5);
+      slide.addText(
+        bioLines.map((b) => ({
+          text: `${b}
+`,
+          options: { bullet: { code: "2022" }, breakLine: true, fontSize: 12, color: palette.textDark }
+        })),
+        {
+          x: 4.82,
+          y: 2.12,
+          w: 7.65,
+          h: 2.15,
+          valign: "top",
+          paraSpaceAfter: 8,
+          fontFace: "Microsoft YaHei"
+        }
+      );
+      if (ap?.researchTopics?.length) {
+        slide.addText(`核心研究方向：${ap.researchTopics.join(" · ")}`, {
+          x: 4.82,
+          y: 4.35,
+          w: 7.65,
+          h: 0.48,
+          fontSize: 11,
+          bold: true,
+          color: palette.accent,
+          fontFace: "Microsoft YaHei"
+        });
+      }
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 4.5,
+        y: 5.22,
+        w: 8.28,
+        h: 1.63,
+        rectRadius: 0.16,
+        fill: { color: palette.softBg },
+        line: { color: palette.accent, pt: 1 }
+      });
+      slide.addText("通讯作者履历与主页链接（点击直达）", {
+        x: 4.78,
+        y: 5.36,
+        w: 7.7,
+        h: 0.3,
+        fontSize: 11.5,
+        bold: true,
+        color: palette.primary,
+        fontFace: "Microsoft YaHei"
+      });
+      const links = ap?.profileLinks || [];
+      if (links.length > 0) {
+        slide.addText(
+          links.slice(0, 4).map((l) => ({
+            text: `▸ ${l.label}：${l.url}
+`,
+            options: {
+              hyperlink: { url: l.url, tooltip: l.label },
+              fontSize: 9.8,
+              color: palette.accent,
+              breakLine: true
+            }
+          })),
+          {
+            x: 4.82,
+            y: 5.7,
+            w: 7.65,
+            h: 1.05,
+            valign: "top",
+            paraSpaceAfter: 3,
+            fontFace: "Microsoft YaHei"
+          }
+        );
+      }
+      slide.addNotes(s.speakerNotes || "");
+      continue;
+    }
+    if (s.kind === "paper_overview") {
+      const ov = s.overviewQuadrants || {
+        progress: s.bullets.slice(0, 2),
+        conclusions: s.bullets.slice(0, 2),
+        methods: ["参见论文 Methods 与插件「方法拆解」页签"],
+        limitations: ["需进一步体内外实验与跨模型验证"]
+      };
+      const quads = [
+        { x: 0.55, y: 1.5, title: "01 · 当前领域研究进展与痛点", color: "2563EB", items: ov.progress },
+        { x: 6.78, y: 1.5, title: "02 · 本文主要研究结论", color: palette.accent, items: ov.conclusions },
+        { x: 0.55, y: 4.24, title: "03 · 主要研究方法与技术", color: palette.primary, items: ov.methods },
+        { x: 6.78, y: 4.24, title: "04 · 本研究的局限性", color: "D97706", items: ov.limitations }
+      ];
+      for (const qd of quads) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: qd.x,
+          y: qd.y,
+          w: 6,
+          h: 2.52,
+          rectRadius: 0.14,
+          fill: { color: palette.cardBg },
+          line: { color: palette.border, pt: 1.1 }
+        });
+        slide.addShape(pptx.ShapeType.rect, {
+          x: qd.x,
+          y: qd.y,
+          w: 0.12,
+          h: 2.52,
+          fill: { color: qd.color },
+          line: { color: qd.color, pt: 0 }
+        });
+        slide.addText(qd.title, {
+          x: qd.x + 0.28,
+          y: qd.y + 0.16,
+          w: 5.5,
+          h: 0.36,
+          fontSize: 13,
+          bold: true,
+          color: qd.color,
+          fontFace: "Microsoft YaHei"
+        });
+        slide.addText(
+          (qd.items.length ? qd.items : ["详见后续各页图表解析。"]).slice(0, 4).map((t) => ({
+            text: `${t}
+`,
+            options: { bullet: { code: "2022" }, fontSize: 11.2, color: palette.textDark, breakLine: true }
+          })),
+          {
+            x: qd.x + 0.3,
+            y: qd.y + 0.58,
+            w: 5.45,
+            h: 1.78,
+            valign: "top",
+            paraSpaceAfter: 6,
+            fontFace: "Microsoft YaHei"
+          }
+        );
+      }
+      slide.addNotes(s.speakerNotes || "");
+      continue;
+    }
+    if (s.kind === "closing_qa") {
+      slide.background = { color: palette.primary };
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0,
+        y: 6.85,
+        w: 13.33,
+        h: 0.65,
+        fill: { color: palette.accent },
+        line: { color: palette.accent, pt: 0 }
+      });
+      slide.addText("THANK YOU & Q&A", {
+        x: 0.9,
+        y: 1.35,
+        w: 11.5,
+        h: 0.9,
+        align: "center",
+        fontSize: 40,
+        bold: true,
+        color: "FFFFFF",
+        fontFace: "Segoe UI"
+      });
+      slide.addText(s.actionTitle || "感谢聆听 · 欢迎提问与讨论", {
+        x: 0.9,
+        y: 2.35,
+        w: 11.5,
+        h: 0.6,
+        align: "center",
+        fontSize: 22,
+        bold: true,
+        color: "CCFBF1",
+        fontFace: "Microsoft YaHei"
+      });
+      if (s.subtitle) {
+        slide.addText(s.subtitle, {
+          x: 1.2,
+          y: 3.1,
+          w: 10.9,
+          h: 0.65,
+          align: "center",
+          fontSize: 12,
+          color: "CBD5E1",
+          fontFace: "Microsoft YaHei"
+        });
+      }
+      if (s.bullets.length > 0) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: 2.1,
+          y: 4,
+          w: 9.13,
+          h: 2.2,
+          rectRadius: 0.16,
+          fill: { color: "1E293B" },
+          line: { color: palette.accent, pt: 1 }
+        });
+        slide.addText("延伸讨论方向", {
+          x: 2.4,
+          y: 4.18,
+          w: 8.5,
+          h: 0.34,
+          fontSize: 12.5,
+          bold: true,
+          color: "5EEAD4",
+          fontFace: "Microsoft YaHei"
+        });
+        slide.addText(
+          s.bullets.slice(0, 3).map((b) => ({
+            text: `${b}
+`,
+            options: { bullet: { code: "2022" }, fontSize: 12, color: "F1F5F9", breakLine: true }
+          })),
+          {
+            x: 2.45,
+            y: 4.6,
+            w: 8.4,
+            h: 1.4,
+            paraSpaceAfter: 7,
+            fontFace: "Microsoft YaHei"
+          }
+        );
+      }
+      slide.addNotes(s.speakerNotes || "");
+      continue;
+    }
     if (s.kind === "background_literature") {
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.55,
@@ -63669,335 +64438,6 @@ var TRANSLATE_LANGUAGES = [
   { code: "ca", label: "加泰罗尼亚语", nativeName: "Català" }
 ];
 
-// src/lib/metrics.ts
-var SCI_HUB_MIRRORS = [
-  { label: "sci-hub.se (推荐主站)", url: "https://sci-hub.se" },
-  { label: "sci-hub.st (备用镜像 1)", url: "https://sci-hub.st" },
-  { label: "sci-hub.ru (备用镜像 2)", url: "https://sci-hub.ru" },
-  { label: "sci-hub.ren (备用镜像 3)", url: "https://sci-hub.ren" }
-];
-var CURATED_JOURNAL_METRICS = {
-  nature: { if: 50.5, jcr: "Q1", cas: "中科院1区 Top" },
-  science: { if: 44.7, jcr: "Q1", cas: "中科院1区 Top" },
-  cell: { if: 45.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "new england journal of medicine": { if: 96.2, jcr: "Q1", cas: "中科院1区 Top" },
-  nejm: { if: 96.2, jcr: "Q1", cas: "中科院1区 Top" },
-  lancet: { if: 98.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "the lancet": { if: 98.4, jcr: "Q1", cas: "中科院1区 Top" },
-  jama: { if: 63.1, jcr: "Q1", cas: "中科院1区 Top" },
-  bmj: { if: 93.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature medicine": { if: 58.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature biotechnology": { if: 33.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature methods": { if: 36.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature genetics": { if: 31.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature cell biology": { if: 17.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature immunology": { if: 27.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature neuroscience": { if: 21.2, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature cancer": { if: 23.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature metabolism": { if: 18.9, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature chemical biology": { if: 12.9, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature structural molecular biology": { if: 12.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature structural & molecular biology": { if: 12.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature microbiology": { if: 20.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature communications": { if: 14.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature aging": { if: 17, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature biomedical engineering": { if: 26.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature plants": { if: 15.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature ecology evolution": { if: 13.9, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature ecology & evolution": { if: 13.9, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature chemistry": { if: 19.2, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature materials": { if: 37.2, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature nanotechnology": { if: 38.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews molecular cell biology": { if: 81.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews genetics": { if: 39.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews immunology": { if: 67.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews cancer": { if: 72.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews neuroscience": { if: 28.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews drug discovery": { if: 122.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews microbiology": { if: 69.2, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature reviews bioengineering": { if: 37, jcr: "Q1", cas: "中科院1区 Top" },
-  "nature protocols": { if: 13.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "molecular cell": { if: 14.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "developmental cell": { if: 10.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "cancer cell": { if: 48.8, jcr: "Q1", cas: "中科院1区 Top" },
-  immunity: { if: 25.5, jcr: "Q1", cas: "中科院1区 Top" },
-  neuron: { if: 14.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell metabolism": { if: 27.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell stem cell": { if: 19.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell host microbe": { if: 20.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell host & microbe": { if: 20.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell chemical biology": { if: 6.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell systems": { if: 9, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell discovery": { if: 13, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell research": { if: 28.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell reports": { if: 7.5, jcr: "Q1", cas: "中科院2区 Top" },
-  "cell reports medicine": { if: 11.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell genomics": { if: 11.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "current biology": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" },
-  structure: { if: 4.4, jcr: "Q1", cas: "中科院2区" },
-  "science advances": { if: 11.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "science translational medicine": { if: 15.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "science immunology": { if: 17.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "science signaling": { if: 6.7, jcr: "Q1", cas: "中科院2区" },
-  pnas: { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "proceedings of the national academy of sciences": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "proceedings of the national academy of sciences of the united states of america": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "embo journal": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "the embo journal": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "embo reports": { if: 6.5, jcr: "Q1", cas: "中科院1区" },
-  "embo molecular medicine": { if: 9, jcr: "Q1", cas: "中科院1区 Top" },
-  "molecular systems biology": { if: 7.7, jcr: "Q1", cas: "中科院1区" },
-  elife: { if: 6.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "nucleic acids research": { if: 16.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "genome biology": { if: 10.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "genome research": { if: 6.2, jcr: "Q1", cas: "中科院1区" },
-  "genome medicine": { if: 10.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "plos biology": { if: 7.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "plos genetics": { if: 4, jcr: "Q1", cas: "中科院2区" },
-  "plos computational biology": { if: 3.8, jcr: "Q1", cas: "中科院2区" },
-  "plos one": { if: 2.9, jcr: "Q1", cas: "中科院3区" },
-  "journal of biological chemistry": { if: 4, jcr: "Q2", cas: "中科院2区" },
-  jbc: { if: 4, jcr: "Q2", cas: "中科院2区" },
-  "journal of cell biology": { if: 7.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "journal of experimental medicine": { if: 12.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "journal of clinical investigation": { if: 13.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "genes development": { if: 7.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "genes & development": { if: 7.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "molecular biology and evolution": { if: 11, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in biochemical sciences": { if: 11.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in cell biology": { if: 13, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in genetics": { if: 13.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in immunology": { if: 13.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in microbiology": { if: 14, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in neuroscience": { if: 14.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in neurosciences": { if: 14.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in biotechnology": { if: 14.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "trends in plant science": { if: 17.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "protein cell": { if: 13.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "protein & cell": { if: 13.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "signal transduction and targeted therapy": { if: 40.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "national science review": { if: 16.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "molecular plant": { if: 17.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "plant cell": { if: 10, jcr: "Q1", cas: "中科院1区 Top" },
-  "the plant cell": { if: 10, jcr: "Q1", cas: "中科院1区 Top" },
-  "new phytologist": { if: 8.3, jcr: "Q1", cas: "中科院1区 Top" },
-  bioinformatics: { if: 4.4, jcr: "Q1", cas: "中科院2区" },
-  "briefings in bioinformatics": { if: 6.8, jcr: "Q1", cas: "中科院2区" },
-  "bmc biology": { if: 4.4, jcr: "Q1", cas: "中科院2区" },
-  "bmc genomics": { if: 3.5, jcr: "Q1", cas: "中科院2区" },
-  "communications biology": { if: 5.2, jcr: "Q1", cas: "中科院2区" },
-  iscience: { if: 4.6, jcr: "Q1", cas: "中科院2区" },
-  "scientific reports": { if: 3.8, jcr: "Q1", cas: "中科院3区" },
-  "advanced science": { if: 14.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "journal of the american chemical society": { if: 14.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "angewandte chemie international edition": { if: 16.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "chemical science": { if: 7.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "cancer discovery": { if: 29.7, jcr: "Q1", cas: "中科院1区 Top" },
-  blood: { if: 21, jcr: "Q1", cas: "中科院1区 Top" },
-  gut: { if: 23, jcr: "Q1", cas: "中科院1区 Top" },
-  gastroenterology: { if: 25.7, jcr: "Q1", cas: "中科院1区 Top" },
-  hepatology: { if: 12.9, jcr: "Q1", cas: "中科院1区 Top" },
-  circulation: { if: 35.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "journal of hepatology": { if: 26.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "science bulletin": { if: 18.8, jcr: "Q1", cas: "中科院1区 Top" },
-  "journal of molecular biology": { if: 4.7, jcr: "Q1", cas: "中科院2区" },
-  biochemistry: { if: 2.9, jcr: "Q2", cas: "中科院3区" },
-  "febs journal": { if: 4.5, jcr: "Q1", cas: "中科院2区" },
-  "febs letters": { if: 3, jcr: "Q2", cas: "中科院3区" },
-  "cell death differentiation": { if: 13.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell death & differentiation": { if: 13.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell death disease": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell death & disease": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "molecular therapy": { if: 12.1, jcr: "Q1", cas: "中科院1区 Top" },
-  autophagy: { if: 14.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "nucleic acids res": { if: 16.6, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat commun": { if: 14.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat methods": { if: 36.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat biotechnol": { if: 33.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat med": { if: 58.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat genet": { if: 31.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat cell biol": { if: 17.3, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat immunol": { if: 27.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat neurosci": { if: 21.2, jcr: "Q1", cas: "中科院1区 Top" },
-  "nat struct mol biol": { if: 12.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "mol cell": { if: 14.5, jcr: "Q1", cas: "中科院1区 Top" },
-  "proc natl acad sci u s a": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "sci adv": { if: 11.7, jcr: "Q1", cas: "中科院1区 Top" },
-  "j biol chem": { if: 4, jcr: "Q2", cas: "中科院2区" },
-  "j cell biol": { if: 7.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "embo j": { if: 9.4, jcr: "Q1", cas: "中科院1区 Top" },
-  "embo rep": { if: 6.5, jcr: "Q1", cas: "中科院1区" },
-  "genome biol": { if: 10.1, jcr: "Q1", cas: "中科院1区 Top" },
-  "cell rep": { if: 7.5, jcr: "Q1", cas: "中科院2区 Top" },
-  "curr biol": { if: 8.1, jcr: "Q1", cas: "中科院1区 Top" }
-};
-function normalizeJournalName(name) {
-  return name.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[.,:;!?'"’“”]/g, " ").replace(/\s+/g, " ").trim();
-}
-function lookupCuratedJournal(journalName) {
-  if (!journalName) return null;
-  const norm = normalizeJournalName(journalName);
-  if (!norm) return null;
-  if (CURATED_JOURNAL_METRICS[norm]) return CURATED_JOURNAL_METRICS[norm];
-  const noThe = norm.replace(/^the\s+/, "");
-  if (CURATED_JOURNAL_METRICS[noThe]) return CURATED_JOURNAL_METRICS[noThe];
-  const noAmp = noThe.replace(/\s*&\s*/g, " ").replace(/\s+/g, " ").trim();
-  if (CURATED_JOURNAL_METRICS[noAmp]) return CURATED_JOURNAL_METRICS[noAmp];
-  const withAnd = noThe.replace(/\s*&\s*/g, " and ").replace(/\s+/g, " ").trim();
-  if (CURATED_JOURNAL_METRICS[withAnd]) return CURATED_JOURNAL_METRICS[withAnd];
-  return null;
-}
-function cleanDoi(raw) {
-  if (!raw) return "";
-  const m = raw.match(/10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/);
-  return m ? m[0].replace(/[.,;)\]]+$/, "") : "";
-}
-function buildSciHubUrl(doiOrUrl, mirror = "https://sci-hub.se") {
-  const base = (mirror || "https://sci-hub.se").trim().replace(/\/+$/, "");
-  const doi = cleanDoi(doiOrUrl);
-  if (doi) {
-    return `${base}/${doi}`;
-  }
-  const cleanUrl = (doiOrUrl || "").trim();
-  if (/^https?:\/\//i.test(cleanUrl)) {
-    return `${base}/${cleanUrl}`;
-  }
-  return base;
-}
-async function fetchJsonSafe(url, timeoutMs = 8e3) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" }
-    });
-    if (!resp.ok) return null;
-    return await resp.json();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-async function fetchJournalMetricsAndOa(params) {
-  const cleanedDoi = cleanDoi(params.doi || "");
-  const cacheKey = cleanedDoi || normalizeJournalName(params.journal || params.title || "");
-  if (!cacheKey) return null;
-  try {
-    const cached = await loadCachedJournalMetrics(cacheKey);
-    if (cached && (!params.easyScholarKey || cached.ifSource === "easyscholar")) {
-      return cached;
-    }
-  } catch {
-  }
-  let journalName = (params.journal || "").trim();
-  let issn = (params.issn || "").trim();
-  let resolvedDoi = cleanedDoi;
-  let citedByCount;
-  let oaPdfUrl;
-  let openAlex2yr;
-  let hIndex;
-  if (resolvedDoi) {
-    const cr = await fetchJsonSafe(`https://api.crossref.org/works/${encodeURIComponent(resolvedDoi)}`);
-    const msg = cr?.message;
-    if (msg) {
-      if (!issn && Array.isArray(msg.ISSN) && msg.ISSN[0]) issn = String(msg.ISSN[0]);
-      if (!journalName && Array.isArray(msg["container-title"]) && msg["container-title"][0]) {
-        journalName = String(msg["container-title"][0]);
-      }
-      if (typeof msg["is-referenced-by-count"] === "number") {
-        citedByCount = msg["is-referenced-by-count"];
-      }
-    }
-  } else if (params.title && params.title.length > 10) {
-    const cr = await fetchJsonSafe(
-      `https://api.crossref.org/works?query.title=${encodeURIComponent(params.title.slice(0, 140))}&rows=1`
-    );
-    const first = cr?.message?.items?.[0];
-    if (first?.DOI) {
-      const candidateTitle = String(first.title?.[0] || "").toLowerCase();
-      const targetWords = params.title.toLowerCase().split(/\W+/).filter((w) => w.length > 4);
-      const hitCount = targetWords.filter((w) => candidateTitle.includes(w)).length;
-      if (targetWords.length > 0 && hitCount / targetWords.length >= 0.55) {
-        resolvedDoi = cleanDoi(String(first.DOI));
-        if (!issn && Array.isArray(first.ISSN) && first.ISSN[0]) issn = String(first.ISSN[0]);
-        if (!journalName && Array.isArray(first["container-title"]) && first["container-title"][0]) {
-          journalName = String(first["container-title"][0]);
-        }
-        if (typeof first["is-referenced-by-count"] === "number") {
-          citedByCount = first["is-referenced-by-count"];
-        }
-      }
-    }
-  }
-  const oaPromise = resolvedDoi ? fetchJsonSafe(`https://api.unpaywall.org/v2/${encodeURIComponent(resolvedDoi)}?email=papermentor@example.org`) : Promise.resolve(null);
-  const openAlexUrl = issn ? `https://api.openalex.org/sources/issn:${encodeURIComponent(issn)}?select=id,display_name,summary_stats,works_count,cited_by_count&mailto=papermentor@example.org` : journalName ? `https://api.openalex.org/sources?search=${encodeURIComponent(journalName)}&per-page=1&select=id,display_name,summary_stats&mailto=papermentor@example.org` : "";
-  const openAlexPromise = openAlexUrl ? fetchJsonSafe(openAlexUrl) : Promise.resolve(null);
-  const easyPromise = params.easyScholarKey?.trim() && journalName ? fetchJsonSafe(
-    `https://www.easyscholar.cc/open/getPublicationRank?secretKey=${encodeURIComponent(params.easyScholarKey.trim())}&publicationName=${encodeURIComponent(journalName)}`
-  ) : Promise.resolve(null);
-  const [unpaywallData, oaSourceRaw, easyData] = await Promise.all([
-    oaPromise,
-    openAlexPromise,
-    easyPromise
-  ]);
-  if (unpaywallData?.best_oa_location?.url_for_pdf) {
-    oaPdfUrl = String(unpaywallData.best_oa_location.url_for_pdf);
-  }
-  const oaSource = oaSourceRaw?.results ? oaSourceRaw.results[0] : oaSourceRaw;
-  if (oaSource?.summary_stats) {
-    if (typeof oaSource.summary_stats["2yr_mean_citedness"] === "number") {
-      openAlex2yr = Math.round(oaSource.summary_stats["2yr_mean_citedness"] * 10) / 10;
-    }
-    if (typeof oaSource.summary_stats.h_index === "number") {
-      hIndex = oaSource.summary_stats.h_index;
-    }
-    if (!journalName && oaSource.display_name) {
-      journalName = String(oaSource.display_name);
-    }
-  }
-  const curated = lookupCuratedJournal(journalName);
-  let impactFactor = curated?.if ?? openAlex2yr;
-  let ifSource = curated ? "curated_jcr" : "openalex_2yr";
-  let jcrQuartile = curated?.jcr;
-  let casQuartile = curated?.cas;
-  const officialRank = easyData?.data?.officialRank?.all;
-  if (officialRank && typeof officialRank === "object") {
-    const sciif = parseFloat(String(officialRank.sciif || ""));
-    if (Number.isFinite(sciif) && sciif > 0) {
-      impactFactor = Math.round(sciif * 10) / 10;
-      ifSource = "easyscholar";
-    }
-    if (typeof officialRank.sci === "string" && /^Q[1-4]$/i.test(officialRank.sci.trim())) {
-      jcrQuartile = officialRank.sci.trim().toUpperCase();
-    }
-    if (typeof officialRank.sciUp === "string" && officialRank.sciUp.trim()) {
-      casQuartile = `中科院${officialRank.sciUp.trim()}`;
-    } else if (typeof officialRank.sciBase === "string" && officialRank.sciBase.trim()) {
-      casQuartile = `中科院${officialRank.sciBase.trim()}`;
-    }
-  }
-  const metrics = {
-    journal: journalName || params.journal || "Unknown Journal",
-    issn: issn || void 0,
-    impactFactor,
-    ifSource,
-    jcrQuartile,
-    casQuartile,
-    hIndex,
-    citedByCount,
-    oaPdfUrl,
-    resolvedDoi: resolvedDoi || void 0,
-    updatedAt: Date.now()
-  };
-  try {
-    await saveCachedJournalMetrics(cacheKey, metrics);
-  } catch {
-  }
-  return metrics;
-}
-
 // src/lib/citationGraph.ts
 var MAX_REF_NODES = 14;
 var MAX_CITE_NODES = 14;
@@ -64343,6 +64783,166 @@ function computeNeuralGraphLayout(graph, width = 760, height = 460) {
   return { width, height, nodes: layoutNodes, edges: layoutEdges };
 }
 
+// src/lib/methods.ts
+function buildMethodsBreakdownMessages(paper, attachmentsDigest) {
+  const methodsParas = paper.paragraphs.filter((p) => p.sectionCategory === "methods");
+  const sourceParas = methodsParas.length >= 2 ? methodsParas : paper.paragraphs.filter(
+    (p) => /method|material|protocol|purif|express|assay|microscop|buffer|antibod|cell|strain|plasmid|primer|sequenc/i.test(
+      `${p.sectionTitle} ${p.subHeading || ""} ${p.text}`
+    )
+  );
+  const bodyText = (sourceParas.length > 0 ? sourceParas : paper.paragraphs.slice(0, 12)).map((p) => `[P${p.index} · ${p.subHeading || p.sectionTitle}] ${p.text}`).join("\n\n").slice(0, 26e3);
+  const siPart = attachmentsDigest ? `
+
+【已解析附属材料参考】
+${attachmentsDigest.slice(0, 5e3)}` : "";
+  return [
+    {
+      role: "system",
+      content: `你是一位资深生命科学实验导师。请严格基于提供的论文 Methods 文本，输出可复现实验拆解结果。
+要求：只输出一个合法 JSON 对象（不要输出 Markdown 代码块之外的多余文字），格式如下：
+{
+  "summary": "用 2-3 句话概括本研究最核心的实验技术路线",
+  "reagents": [
+    { "category": "抗体|蛋白/酶|细胞系/菌株|质粒/引物|化学试剂|耗材", "name": "名称", "sourceOrCatalog": "品牌/货号/构建信息（原文未写则留空）", "usage": "用途或浓度" }
+  ],
+  "instrumentsAndSoftware": [
+    { "name": "仪器或软件名称", "versionOrModel": "型号/版本", "purpose": "在本文中的用途" }
+  ],
+  "sopSteps": [
+    {
+      "moduleName": "实验模块名（如：蛋白表达纯化 / 冷冻电镜制样 / 活性检测）",
+      "steps": ["步骤1（带具体温度、时间、转速或浓度）", "步骤2"],
+      "keyParameters": ["关键参数1（例如：4 °C, 30 min）"],
+      "pitfalls": "原文提及的对照要点或易错注意事项"
+    }
+  ]
+}
+严禁编造原文中不存在的货号或数值！若原文未给出某信息请填""或省略。`
+    },
+    {
+      role: "user",
+      content: `论文标题：${paper.title}
+期刊：${paper.journal}
+
+【Methods 正文】
+${bodyText}${siPart}`
+    }
+  ];
+}
+function stripJsonFences(raw) {
+  const s = raw.trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence?.[1]) return fence[1].trim();
+  const start = s.indexOf("{");
+  const end = s.lastIndexOf("}");
+  if (start >= 0 && end > start) return s.slice(start, end + 1);
+  return s;
+}
+function parseMethodsBreakdownResponse(raw) {
+  const cleaned = stripJsonFences(raw);
+  const parsed = JSON.parse(cleaned);
+  const reagents = Array.isArray(parsed.reagents) ? parsed.reagents.filter((r) => r && (r.name || r.usage)).map((r) => ({
+    category: String(r.category || "试剂/材料").trim(),
+    name: String(r.name || "").trim(),
+    sourceOrCatalog: r.sourceOrCatalog ? String(r.sourceOrCatalog).trim() : "",
+    usage: String(r.usage || "").trim()
+  })) : [];
+  const instrumentsAndSoftware = Array.isArray(parsed.instrumentsAndSoftware) ? parsed.instrumentsAndSoftware.filter((i) => i && i.name).map((i) => ({
+    name: String(i.name || "").trim(),
+    versionOrModel: i.versionOrModel ? String(i.versionOrModel).trim() : "",
+    purpose: String(i.purpose || "").trim()
+  })) : [];
+  const sopSteps = Array.isArray(parsed.sopSteps) ? parsed.sopSteps.filter((m) => m && m.moduleName && Array.isArray(m.steps)).map((m) => ({
+    moduleName: String(m.moduleName || "实验步骤").trim(),
+    steps: m.steps.map((st) => String(st).trim()).filter(Boolean),
+    keyParameters: Array.isArray(m.keyParameters) ? m.keyParameters.map((k) => String(k).trim()).filter(Boolean) : [],
+    pitfalls: m.pitfalls ? String(m.pitfalls).trim() : ""
+  })) : [];
+  return {
+    generatedAt: Date.now(),
+    summary: String(parsed.summary || "").trim(),
+    reagents,
+    instrumentsAndSoftware,
+    sopSteps
+  };
+}
+function csvCell(val) {
+  const s = String(val ?? "").replace(/\r?\n/g, " ");
+  return `"${s.replace(/"/g, '""')}"`;
+}
+function exportReagentsToCsv(spec) {
+  const header = ["类别", "名称", "来源/货号", "用途与浓度"].map(csvCell).join(",");
+  const rows = spec.reagents.map(
+    (r) => [r.category, r.name, r.sourceOrCatalog || "", r.usage].map(csvCell).join(",")
+  );
+  return "\uFEFF" + [header, ...rows].join("\r\n");
+}
+function exportReagentsToMarkdownTable(spec) {
+  const lines = [
+    "| 类别 | 名称 | 来源/货号 | 用途与浓度 |",
+    "| :--- | :--- | :--- | :--- |",
+    ...spec.reagents.map(
+      (r) => `| ${r.category} | ${r.name} | ${r.sourceOrCatalog || "-"} | ${r.usage} |`
+    )
+  ];
+  return lines.join("\n");
+}
+
+// src/lib/citationExport.ts
+function extractYear(publishedDate) {
+  const m = String(publishedDate || "").match(/\b(19|20)\d{2}\b/);
+  return m ? m[0] : "";
+}
+function sanitizeFileSlug(raw) {
+  return (raw || "paper").replace(/[^a-zA-Z0-9\u4e00-\u9fa5\-_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "paper";
+}
+function buildRisCitation(paper) {
+  const lines = ["TY  - JOUR"];
+  if (paper.title) lines.push(`TI  - ${paper.title.trim()}`);
+  for (const author of paper.authors || []) {
+    if (author.trim()) lines.push(`AU  - ${author.trim()}`);
+  }
+  if (paper.journal) lines.push(`JO  - ${paper.journal.trim()}`);
+  const year = extractYear(paper.publishedDate);
+  if (year) lines.push(`PY  - ${year}`);
+  if (paper.doi) lines.push(`DO  - ${paper.doi.trim()}`);
+  if (paper.url) lines.push(`UR  - ${paper.url.trim()}`);
+  if (paper.abstractText) {
+    lines.push(`AB  - ${paper.abstractText.replace(/\s+/g, " ").trim().slice(0, 2e3)}`);
+  }
+  lines.push("ER  - ");
+  return lines.join("\r\n") + "\r\n";
+}
+function buildBibtexCitation(paper) {
+  const year = extractYear(paper.publishedDate) || String((/* @__PURE__ */ new Date()).getFullYear());
+  const firstAuthorToken = (paper.authors?.[0] || "paper").split(/[,\s]+/).filter(Boolean)[0]?.replace(/[^a-zA-Z0-9]/g, "") || "paper";
+  const titleToken = (paper.title || "study").split(/\W+/).find((w) => w.length >= 4) || "study";
+  const citeKey = `${firstAuthorToken}${year}${titleToken}`;
+  const esc = (s) => s.replace(/([{}])/g, "\\$1").replace(/\s+/g, " ").trim();
+  const fields = [];
+  if (paper.title) fields.push(`  title = {${esc(paper.title)}}`);
+  if (paper.authors?.length) fields.push(`  author = {${paper.authors.map(esc).join(" and ")}}`);
+  if (paper.journal) fields.push(`  journal = {${esc(paper.journal)}}`);
+  fields.push(`  year = {${year}}`);
+  if (paper.doi) fields.push(`  doi = {${paper.doi.trim()}}`);
+  if (paper.url) fields.push(`  url = {${paper.url.trim()}}`);
+  return `@article{${citeKey},
+${fields.join(",\n")}
+}
+`;
+}
+function downloadCitationFile(content, baseTitle, ext) {
+  const mime = ext === "ris" ? "application/x-research-info-systems;charset=utf-8" : "application/x-bibtex;charset=utf-8";
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${sanitizeFileSlug(baseTitle)}.${ext}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+
 // src/sidepanel/index.ts
 var currentTabId = null;
 var currentPaper = null;
@@ -64428,18 +65028,19 @@ function ensureApiKeyOrOpenSettings() {
   return true;
 }
 function switchTab(tabName) {
-  activeTabName = tabName;
+  const resolved = tabName === "ppt" ? "export" : tabName;
+  activeTabName = resolved;
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-tab") === tabName);
+    btn.classList.toggle("active", btn.getAttribute("data-tab") === resolved);
   });
   document.querySelectorAll(".tab-pane").forEach((pane) => {
-    pane.classList.toggle("active", pane.id === `tab-${tabName}`);
+    pane.classList.toggle("active", pane.id === `tab-${resolved}`);
   });
   if (gazePollTimer !== null) {
     window.clearInterval(gazePollTimer);
     gazePollTimer = null;
   }
-  if (tabName === "voice") {
+  if (resolved === "voice") {
     refreshMicPermissionUi();
     syncReadingGazeContext();
     gazePollTimer = window.setInterval(() => {
@@ -64448,33 +65049,31 @@ function switchTab(tabName) {
       }
     }, 2500);
   }
-  if (tabName === "bookmarks") {
+  if (resolved === "bookmarks") {
     refreshBookmarksView();
   }
-  if (tabName === "citations" && currentPaper && !currentCitationGraph) {
+  if (resolved === "citations" && currentPaper && !currentCitationGraph) {
     renderCitationGraphPane();
+  }
+  if (resolved === "methods") {
+    renderMethodsPane();
+  }
+}
+function setMicroBadge(id, count) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (count > 0) {
+    el.textContent = count > 99 ? "99+" : String(count);
+    el.classList.remove("hidden");
+  } else {
+    el.classList.add("hidden");
   }
 }
 function updateTabBadges() {
-  const annBtn = document.getElementById("tab-btn-annotations");
-  if (annBtn) {
-    annBtn.textContent = currentAnnotations.length > 0 ? `🖍️ 笔记(${currentAnnotations.length})` : "🖍️ 笔记";
-  }
-  const attBtn = document.getElementById("tab-btn-attachments");
-  if (attBtn) {
-    const cnt = currentPaper?.attachments?.length || 0;
-    attBtn.textContent = cnt > 0 ? `📎 附件(${cnt})` : "📎 附件";
-  }
-  const pptBtn = document.getElementById("tab-btn-ppt");
-  if (pptBtn) {
-    const slideCnt = currentCache?.pptDeck?.slides?.length || 0;
-    pptBtn.textContent = slideCnt > 0 ? `🎞️ PPT(${slideCnt})` : "🎞️ PPT";
-  }
-  const bmBtn = document.getElementById("tab-btn-bookmarks");
-  if (bmBtn) {
-    const cnt = bookmarkStore.papers.length;
-    bmBtn.textContent = cnt > 0 ? `⭐ 收藏(${cnt})` : "⭐ 收藏夹";
-  }
+  setMicroBadge("badge-annotations", currentAnnotations.length);
+  setMicroBadge("badge-attachments", currentPaper?.attachments?.length || 0);
+  setMicroBadge("badge-ppt", currentCache?.pptDeck?.slides?.length || 0);
+  setMicroBadge("badge-bookmarks", bookmarkStore.papers.length);
 }
 function updateProviderBadge() {
   const el = $2("provider-status-text");
@@ -64749,6 +65348,7 @@ function renderAllViews() {
   renderOverviewPane();
   renderParagraphsPane();
   renderFiguresPane();
+  renderMethodsPane();
   renderVoicePane();
   renderAnnotationsPane();
   renderAttachmentsPane();
@@ -65970,7 +66570,7 @@ function renderPptPane() {
   prevBtn.disabled = selectedPptSlideIndex === 0;
   nextBtn.disabled = selectedPptSlideIndex >= deck.slides.length - 1;
   pillsEl.innerHTML = deck.slides.map((s, idx) => {
-    const shortLbl = s.kind === "cover" ? "封面" : s.kind === "background_literature" ? "背景文献" : s.kind === "background_cartoon" ? "假设卡通" : s.kind === "research_design" ? "研究设计" : s.kind === "working_model_cartoon" ? "机制模型" : s.kind === "limitations_future" ? "局限展望" : s.figureLabel || `P${idx + 1}`;
+    const shortLbl = s.kind === "cover" ? "封面" : s.kind === "background_literature" ? "背景文献" : s.kind === "author_background" ? "作者简介" : s.kind === "paper_overview" ? "内容总览" : s.kind === "closing_qa" ? "致谢Q&A" : s.kind === "background_cartoon" ? "假设卡通" : s.kind === "research_design" ? "研究设计" : s.kind === "working_model_cartoon" ? "机制模型" : s.kind === "limitations_future" ? "局限展望" : s.figureLabel || `P${idx + 1}`;
     return `<button type="button" class="ppt-pill-btn ${idx === selectedPptSlideIndex ? "active" : ""}" data-ppt-goto="${idx}">${idx + 1}. ${escapeHtml2(shortLbl)}</button>`;
   }).join("");
   pillsEl.querySelectorAll("[data-ppt-goto]").forEach((btn) => {
@@ -65984,29 +66584,82 @@ function renderPptPane() {
     });
   });
   canvasEl.className = `ppt-slide-canvas ppt-theme-${deck.theme || selectedPptTheme}`;
-  const cartoonHtml = slide.diagramSpec ? `<div class="ppt-preview-svg-box">${renderMechanismCartoonSvg(slide.diagramSpec, deck.theme || selectedPptTheme)}</div>` : "";
-  const imgSrc = slide.figureDataUrl || slide.figureImageUrl || "";
-  const figHtml = (slide.kind === "main_figure" || slide.kind === "supp_figure") && imgSrc ? `<div class="ppt-preview-fig-box"><img src="${escapeHtml2(imgSrc)}" alt="${escapeHtml2(slide.figureLabel || "Figure")}" loading="lazy" /></div>` : "";
-  const litPtsHtml = slide.literaturePoints && slide.literaturePoints.length > 0 ? `<div class="ppt-preview-lit-grid">${slide.literaturePoints.map(
-    (lp) => `
-              <div class="ppt-preview-lit-card">
-                <div style="font-weight:700;color:#0f2942;">${escapeHtml2(lp.citationLabel)} · ${escapeHtml2(lp.point)}</div>
-                <div style="color:#475569;margin-top:2px;">${escapeHtml2(lp.evidenceSummary)}</div>
-              </div>
-            `
-  ).join("")}</div>` : "";
-  const bulletsHtml = slide.bullets && slide.bullets.length > 0 ? `<ul class="ppt-preview-bullets">${slide.bullets.map((b) => `<li>${escapeHtml2(b)}</li>`).join("")}</ul>` : "";
-  const calloutHtml = slide.highlightCallout ? `<div class="ppt-preview-callout">💡 核心亮点：${escapeHtml2(slide.highlightCallout)}</div>` : "";
-  canvasEl.innerHTML = `
-    <span class="ppt-preview-badge">${escapeHtml2(slide.sectionTag)}</span>
-    <div class="ppt-preview-title">${escapeHtml2(slide.actionTitle)}</div>
-    ${slide.subtitle ? `<div class="ppt-preview-subtitle">${escapeHtml2(slide.subtitle)}</div>` : ""}
-    ${cartoonHtml}
-    ${figHtml}
-    ${litPtsHtml}
-    ${bulletsHtml}
-    ${calloutHtml}
-  `;
+  if (slide.kind === "author_background" && slide.authorProfile) {
+    const ap = slide.authorProfile;
+    const linksHtml = (ap.profileLinks || []).map(
+      (l) => `<a href="${escapeHtml2(l.url)}" target="_blank" rel="noopener">↗ ${escapeHtml2(l.label)}</a>`
+    ).join("");
+    canvasEl.innerHTML = `
+      <span class="ppt-preview-badge">${escapeHtml2(slide.sectionTag)}</span>
+      <div class="ppt-preview-title">${escapeHtml2(slide.actionTitle)}</div>
+      <div class="ppt-author-preview mt-6">
+        <div class="ppt-author-left">
+          <img class="ppt-author-avatar" src="${escapeHtml2(ap.photoDataUrl || "")}" alt="${escapeHtml2(ap.name)}" />
+          <div style="font-weight:700;font-size:11.5px;color:#0f172a;">${escapeHtml2(ap.name)}</div>
+          ${ap.hIndex !== void 0 ? `<span class="badge badge-teal">h-index ${ap.hIndex}</span>` : ""}
+          ${ap.citedByCount !== void 0 ? `<span class="badge badge-slate">被引 ${ap.citedByCount}</span>` : ""}
+          <button type="button" id="btn-upload-author-photo" class="mini-btn" style="font-size:10px;padding:2px 6px;">📷 替换照片</button>
+        </div>
+        <div class="ppt-author-right">
+          ${ap.affiliation ? `<div style="font-weight:600;color:#0f766e;margin-bottom:4px;">${escapeHtml2(ap.affiliation)}</div>` : ""}
+          <ul class="ppt-preview-bullets">${(ap.bioHighlights || slide.bullets || []).map((b) => `<li>${escapeHtml2(b)}</li>`).join("")}</ul>
+          ${ap.researchTopics?.length ? `<div style="font-size:10.5px;color:#475569;margin-top:4px;"><b>研究方向：</b>${escapeHtml2(ap.researchTopics.join(" · "))}</div>` : ""}
+          ${linksHtml ? `<div class="ppt-author-links">${linksHtml}</div>` : ""}
+        </div>
+      </div>
+    `;
+    document.getElementById("btn-upload-author-photo")?.addEventListener("click", () => {
+      document.getElementById("input-author-photo")?.click();
+    });
+  } else if (slide.kind === "paper_overview" && slide.overviewQuadrants) {
+    const ov = slide.overviewQuadrants;
+    const renderList = (arr) => `<ul style="margin:0 0 0 14px;padding:0;">${arr.map((t) => `<li>${escapeHtml2(t)}</li>`).join("")}</ul>`;
+    canvasEl.innerHTML = `
+      <span class="ppt-preview-badge">${escapeHtml2(slide.sectionTag)}</span>
+      <div class="ppt-preview-title">${escapeHtml2(slide.actionTitle)}</div>
+      <div class="ppt-quad-grid">
+        <div class="ppt-quad-card" style="border-top:3px solid #2563eb;"><div class="ppt-quad-title" style="color:#1d4ed8;">01 · 研究进展与痛点</div>${renderList(ov.progress)}</div>
+        <div class="ppt-quad-card" style="border-top:3px solid #0d9488;"><div class="ppt-quad-title" style="color:#0f766e;">02 · 本文主要结论</div>${renderList(ov.conclusions)}</div>
+        <div class="ppt-quad-card" style="border-top:3px solid #0f172a;"><div class="ppt-quad-title" style="color:#0f172a;">03 · 方法与技术路线</div>${renderList(ov.methods)}</div>
+        <div class="ppt-quad-card" style="border-top:3px solid #d97706;"><div class="ppt-quad-title" style="color:#b45309;">04 · 本研究局限性</div>${renderList(ov.limitations)}</div>
+      </div>
+    `;
+  } else if (slide.kind === "closing_qa") {
+    canvasEl.innerHTML = `
+      <div class="ppt-closing-box">
+        <div style="font-size:20px;font-weight:800;letter-spacing:1px;">THANK YOU &amp; Q&amp;A</div>
+        <div style="font-size:13.5px;color:#99f6e4;margin-top:6px;">${escapeHtml2(slide.actionTitle)}</div>
+        ${slide.subtitle ? `<div style="font-size:10.5px;color:#cbd5e1;margin-top:6px;">${escapeHtml2(slide.subtitle)}</div>` : ""}
+        <ul style="text-align:left;font-size:11px;color:#f1f5f9;margin:10px auto 0 auto;max-width:92%;line-height:1.5;">
+          ${(slide.bullets || []).map((b) => `<li>${escapeHtml2(b)}</li>`).join("")}
+        </ul>
+      </div>
+    `;
+  } else {
+    const cartoonHtml = slide.diagramSpec ? `<div class="ppt-preview-svg-box">${renderMechanismCartoonSvg(slide.diagramSpec, deck.theme || selectedPptTheme)}</div>` : "";
+    const imgSrc = slide.figureDataUrl || slide.figureImageUrl || "";
+    const figHtml = (slide.kind === "main_figure" || slide.kind === "supp_figure") && imgSrc ? `<div class="ppt-preview-fig-box"><img src="${escapeHtml2(imgSrc)}" alt="${escapeHtml2(slide.figureLabel || "Figure")}" loading="lazy" /></div>` : "";
+    const litPtsHtml = slide.literaturePoints && slide.literaturePoints.length > 0 ? `<div class="ppt-preview-lit-grid">${slide.literaturePoints.map(
+      (lp) => `
+                <div class="ppt-preview-lit-card">
+                  <div style="font-weight:700;color:#0f2942;">${escapeHtml2(lp.citationLabel)} · ${escapeHtml2(lp.point)}</div>
+                  <div style="color:#475569;margin-top:2px;">${escapeHtml2(lp.evidenceSummary)}</div>
+                </div>
+              `
+    ).join("")}</div>` : "";
+    const bulletsHtml = slide.bullets && slide.bullets.length > 0 ? `<ul class="ppt-preview-bullets">${slide.bullets.map((b) => `<li>${escapeHtml2(b)}</li>`).join("")}</ul>` : "";
+    const calloutHtml = slide.highlightCallout ? `<div class="ppt-preview-callout">💡 核心亮点：${escapeHtml2(slide.highlightCallout)}</div>` : "";
+    canvasEl.innerHTML = `
+      <span class="ppt-preview-badge">${escapeHtml2(slide.sectionTag)}</span>
+      <div class="ppt-preview-title">${escapeHtml2(slide.actionTitle)}</div>
+      ${slide.subtitle ? `<div class="ppt-preview-subtitle">${escapeHtml2(slide.subtitle)}</div>` : ""}
+      ${cartoonHtml}
+      ${figHtml}
+      ${litPtsHtml}
+      ${bulletsHtml}
+      ${calloutHtml}
+    `;
+  }
   notesEl.value = slide.speakerNotes || "";
   editTitleEl.value = slide.actionTitle || "";
   editBulletsEl.value = (slide.bullets || []).join("\n");
@@ -66215,6 +66868,96 @@ async function copyMarkdownNote() {
   await navigator.clipboard.writeText(md);
   showBanner("📋 已复制全文精读 Markdown 到剪贴板（可直接粘贴到 Notion / Obsidian）！");
 }
+function renderMethodsPane() {
+  const outEl = document.getElementById("methods-output");
+  const copyBtn = document.getElementById("btn-methods-copy-md");
+  const csvBtn = document.getElementById("btn-methods-export-csv");
+  if (!outEl || !copyBtn || !csvBtn) return;
+  const spec = currentCache?.methodsBreakdown;
+  if (!spec) {
+    copyBtn.classList.add("hidden");
+    csvBtn.classList.add("hidden");
+    outEl.innerHTML = '<div class="empty-hint">点击上方「✨ 一键拆解实验方法」，自动从全文 Methods 与已解析附属材料中提取试剂清单表（支持导出 CSV）、仪器软件与分步可执行 SOP。</div>';
+    return;
+  }
+  copyBtn.classList.toggle("hidden", spec.reagents.length === 0);
+  csvBtn.classList.toggle("hidden", spec.reagents.length === 0);
+  const summaryHtml = spec.summary ? `<div class="action-card"><div class="section-subtitle">📌 核心技术路线总览</div><div style="font-size:12px;color:#1e293b;line-height:1.6;">${escapeHtml2(spec.summary)}</div></div>` : "";
+  const reagentsHtml = spec.reagents.length > 0 ? `
+        <div class="action-card">
+          <div class="section-subtitle">🧫 关键试剂与材料清单（共 ${spec.reagents.length} 项）</div>
+          <div class="methods-table-wrap">
+            <table class="methods-table">
+              <thead><tr><th>类别</th><th>名称</th><th>来源/货号</th><th>用途与浓度</th></tr></thead>
+              <tbody>
+                ${spec.reagents.map(
+    (r) => `<tr><td><span class="badge badge-slate">${escapeHtml2(r.category)}</span></td><td><b>${escapeHtml2(r.name)}</b></td><td>${escapeHtml2(r.sourceOrCatalog || "-")}</td><td>${escapeHtml2(r.usage)}</td></tr>`
+  ).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : "";
+  const instHtml = spec.instrumentsAndSoftware.length > 0 ? `
+        <div class="action-card">
+          <div class="section-subtitle">🖥️ 仪器设备与分析软件</div>
+          <div class="methods-table-wrap">
+            <table class="methods-table">
+              <thead><tr><th>名称</th><th>型号/版本</th><th>用途</th></tr></thead>
+              <tbody>
+                ${spec.instrumentsAndSoftware.map(
+    (i) => `<tr><td><b>${escapeHtml2(i.name)}</b></td><td>${escapeHtml2(i.versionOrModel || "-")}</td><td>${escapeHtml2(i.purpose)}</td></tr>`
+  ).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : "";
+  const sopHtml = spec.sopSteps.length > 0 ? spec.sopSteps.map(
+    (m) => `
+              <div class="sop-card">
+                <div class="sop-card-title">📋 ${escapeHtml2(m.moduleName)}</div>
+                <ol class="sop-steps-ol">${m.steps.map((st) => `<li>${escapeHtml2(st)}</li>`).join("")}</ol>
+                ${m.keyParameters.length > 0 ? `<div class="sop-params">${m.keyParameters.map((k) => `<span class="badge badge-teal">${escapeHtml2(k)}</span>`).join("")}</div>` : ""}
+                ${m.pitfalls ? `<div class="sop-pitfall">⚠️ <b>避坑提示：</b>${escapeHtml2(m.pitfalls)}</div>` : ""}
+              </div>
+            `
+  ).join("") : "";
+  outEl.innerHTML = summaryHtml + reagentsHtml + instHtml + sopHtml;
+}
+async function runMethodsBreakdown() {
+  if (!currentPaper || !currentCache) return;
+  if (!ensureApiKeyOrOpenSettings()) return;
+  if (isGenerating) return;
+  activeAbortController = new AbortController();
+  setGeneratingState(true, "正在拆解 Methods 试剂清单、仪器软件与可执行 SOP...");
+  try {
+    const digest = buildSupplementalContextDigest(currentPaper, currentCache, currentPaper.title);
+    const raw = await streamLlmCompletion({
+      settings: currentSettings,
+      messages: buildMethodsBreakdownMessages(currentPaper, digest),
+      temperature: 0.15,
+      jsonMode: true,
+      signal: activeAbortController.signal
+    });
+    const parsed = parseMethodsBreakdownResponse(raw);
+    currentCache.methodsBreakdown = parsed;
+    await savePaperCache(currentCache);
+    renderMethodsPane();
+    showBanner(`✅ 方法拆解完成：提取 ${parsed.reagents.length} 项试剂、${parsed.sopSteps.length} 个 SOP 模块！`);
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      showBanner(`❌ 方法拆解失败：${err.message || err}`, { error: true });
+    }
+  } finally {
+    setGeneratingState(false);
+  }
+}
+function setBtnLabel(btn, label) {
+  const span = btn.querySelector("span");
+  if (span) span.textContent = label;
+  else btn.textContent = label;
+}
 function updateMetricsAndQuickBarUi() {
   const ifBadge = $2("meta-if");
   const qBadge = $2("meta-quartile");
@@ -66239,7 +66982,10 @@ function updateMetricsAndQuickBarUi() {
   } else {
     qBadge.classList.add("hidden");
   }
-  if (typeof currentMetrics?.citedByCount === "number") {
+  if (typeof currentMetrics?.citedByCount === "number" && currentPaper?.doi) {
+    citeBadge.textContent = `被引 ${currentMetrics.citedByCount}`;
+    citeBadge.classList.remove("hidden");
+  } else if (typeof currentMetrics?.citedByCount === "number" && currentMetrics.resolvedDoi) {
     citeBadge.textContent = `被引 ${currentMetrics.citedByCount}`;
     citeBadge.classList.remove("hidden");
   } else {
@@ -66253,13 +66999,20 @@ function updateMetricsAndQuickBarUi() {
   const isSaved = Boolean(
     currentPaper && bookmarkStore.papers.some((p) => p.cacheKey === currentPaper.cacheKey)
   );
-  bmBtn.textContent = isSaved ? "⭐ 已收藏" : "☆ 收藏";
+  setBtnLabel(bmBtn, isSaved ? "已收藏" : "收藏");
   bmBtn.classList.toggle("bookmarked", isSaved);
   transBtn.classList.toggle("active", currentPageTransActive);
-  transBtn.textContent = currentPageTransActive ? "🌐 已译·还原" : "🌐 翻译";
+  setBtnLabel(transBtn, currentPageTransActive ? "还原原文" : "翻译");
+}
+function isLikelyRealPaper(paper) {
+  if (paper.doi) return true;
+  if (paper.figures.length > 0) return true;
+  const journalLooksLikeDomain = /\.[a-z]{2,}$/i.test(paper.journal || "");
+  if (journalLooksLikeDomain && paper.paragraphs.length < 10) return false;
+  return paper.paragraphs.length >= 6 && (paper.title || "").length >= 20;
 }
 async function loadCurrentPaperMetricsAsync() {
-  if (!currentPaper) return;
+  if (!currentPaper || !isLikelyRealPaper(currentPaper)) return;
   const targetKey = currentPaper.cacheKey;
   try {
     const m = await fetchJournalMetricsAndOa({
@@ -66791,6 +67544,64 @@ async function init() {
       paperKey: currentPaper.cacheKey,
       title: currentPaper.title
     });
+  });
+  $2("btn-export-endnote").addEventListener("click", () => {
+    if (!currentPaper) {
+      showBanner("请先打开一篇学术论文网页后再导出 EndNote 引文。", { error: true });
+      return;
+    }
+    downloadCitationFile(buildRisCitation(currentPaper), currentPaper.title || "paper", "ris");
+    showBanner("📥 已导出 EndNote/Zotero 通用 .ris 引文文件，双击即可导入文献库！");
+  });
+  $2("btn-export-zotero").addEventListener("click", () => {
+    if (!currentPaper) {
+      showBanner("请先打开一篇学术论文网页后再导出 Zotero 引文。", { error: true });
+      return;
+    }
+    downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || "paper", "bib");
+    showBanner("📥 已导出 Zotero/Overleaf 通用 .bib 引文文件！");
+  });
+  $2("btn-run-methods").addEventListener("click", runMethodsBreakdown);
+  $2("btn-methods-copy-md").addEventListener("click", async () => {
+    const spec = currentCache?.methodsBreakdown;
+    if (!spec) return;
+    try {
+      await navigator.clipboard.writeText(exportReagentsToMarkdownTable(spec));
+      showBanner("📋 已复制试剂与材料 Markdown 表格到剪贴板！");
+    } catch {
+      showBanner("⚠️ 剪贴板写入失败，请手动复制或使用「导出 CSV」。", { error: true });
+    }
+  });
+  $2("btn-methods-export-csv").addEventListener("click", () => {
+    const spec = currentCache?.methodsBreakdown;
+    if (!spec || !currentPaper) return;
+    const csv = exportReagentsToCsv(spec);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(currentPaper.title || "methods").replace(/[^a-zA-Z0-9\u4e00-\u9fa5\-_]+/g, "_").slice(0, 42)}-reagents.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+    showBanner("⬇️ 已导出试剂与材料清单 .csv（UTF-8 BOM，Excel 打开无乱码）！");
+  });
+  $2("input-author-photo").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !currentCache?.pptDeck) return;
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl || !currentCache?.pptDeck) return;
+      const authorSlide = currentCache.pptDeck.slides.find((s) => s.kind === "author_background");
+      if (authorSlide?.authorProfile) {
+        authorSlide.authorProfile.photoDataUrl = dataUrl;
+        await savePaperCache(currentCache);
+        renderPptPane();
+        showBanner("📷 通讯作者照片已更新，导出 .pptx 时将高清嵌入第 2 页！");
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
   });
   const applyLivePageTranslateIfActive = async () => {
     if (!currentPageTransActive || !currentPaper) return;
