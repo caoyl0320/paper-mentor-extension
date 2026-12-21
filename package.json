@@ -7,12 +7,18 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node scripts/test-parser.mjs",
-    "pack": "node scripts/pack.mjs"
+    "pack": "node scripts/pack.mjs",
+    "pack:beta": "node scripts/pack-beta.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.287",
     "esbuild": "^0.24.2",
     "jsdom": "^25.0.1",
     "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38",
+    "pptxgenjs": "^4.0.1",
+    "xlsx": "^0.18.5"
   }
 }

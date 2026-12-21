@@ -1,4 +1,15 @@
-import { LlmSettings, PaperAnalysisCache, ProviderId } from '../types/paper';
+import {
+  BookmarkFolder,
+  BookmarkedPaper,
+  BookmarkStore,
+  CitationGraphData,
+  JournalMetrics,
+  LlmSettings,
+  PaperAnalysisCache,
+  PaperHighlightNote,
+  ProviderId,
+} from '../types/paper';
+import { DEFAULT_HOSTED_PROXY_URL } from '../config/hosted';
 
 export const PROVIDER_PRESETS: Record<
   ProviderId,
@@ -70,14 +81,66 @@ export const DEFAULT_SETTINGS: LlmSettings = {
   visionApiKey: '',
   visionBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   visionModel: 'qwen-vl-max',
+  translateTargetLang: 'zh-CN',
+  translateMode: 'bilingual',
+  sciHubMirror: 'https://sci-hub.se',
+  easyScholarKey: '',
+  authMode: DEFAULT_HOSTED_PROXY_URL ? 'hosted_trial' : 'byok',
+  hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
+  licenseCode: '',
+  hostedModel: 'deepseek-chat',
 };
 
 const SETTINGS_KEY = 'paper_mentor_llm_settings_v1';
 const CACHE_PREFIX = 'paper_mentor_cache_v1:';
+const ANNOTATIONS_PREFIX = 'paper_mentor_notes_v1:';
+const BOOKMARKS_KEY = 'paper_mentor_bookmarks_v1';
+const METRICS_PREFIX = 'paper_mentor_metrics_v1:';
+const CGRAPH_PREFIX = 'paper_mentor_cgraph_v1:';
+const METRICS_TTL_MS = 7 * 24 * 3600 * 1000;
+const CGRAPH_TTL_MS = 3 * 24 * 3600 * 1000;
+
+function generateInstallId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `pm-${crypto.randomUUID()}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  return `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export async function loadSettings(): Promise<LlmSettings> {
   const res = await chrome.storage.local.get(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...(res[SETTINGS_KEY] || {}) };
+  const stored = (res[SETTINGS_KEY] || {}) as Partial<LlmSettings>;
+  const merged: LlmSettings = { ...DEFAULT_SETTINGS, ...stored };
+  let shouldPersist = false;
+
+  if (!merged.clientInstallId) {
+    merged.clientInstallId = generateInstallId();
+    shouldPersist = true;
+  }
+  if (!merged.hostedProxyUrl && DEFAULT_HOSTED_PROXY_URL) {
+    merged.hostedProxyUrl = DEFAULT_HOSTED_PROXY_URL;
+    shouldPersist = true;
+  }
+  if (!stored.authMode) {
+    if (DEFAULT_HOSTED_PROXY_URL && !(stored.apiKey || '').trim()) {
+      merged.authMode = 'hosted_trial';
+    } else if ((stored.apiKey || '').trim()) {
+      merged.authMode = 'byok';
+    }
+    shouldPersist = true;
+  }
+  if (!merged.hostedModel) {
+    merged.hostedModel = 'deepseek-chat';
+  }
+
+  if (shouldPersist) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
+  }
+  return merged;
 }
 
 export async function saveSettings(settings: LlmSettings): Promise<void> {
@@ -97,6 +160,188 @@ export async function savePaperCache(cache: PaperAnalysisCache): Promise<void> {
 }
 
 export async function clearPaperCache(cacheKey: string): Promise<void> {
+  // Only clears AI analysis cache; user highlights & personal notes under ANNOTATIONS_PREFIX remain intact!
   const key = CACHE_PREFIX + cacheKey;
   await chrome.storage.local.remove(key);
+}
+
+export function getAnnotationsStorageKey(cacheKey: string): string {
+  return ANNOTATIONS_PREFIX + cacheKey;
+}
+
+export async function loadPaperAnnotations(cacheKey: string): Promise<PaperHighlightNote[]> {
+  const key = getAnnotationsStorageKey(cacheKey);
+  const res = await chrome.storage.local.get(key);
+  const list = res[key];
+  return Array.isArray(list) ? list : [];
+}
+
+export async function savePaperAnnotations(
+  cacheKey: string,
+  notes: PaperHighlightNote[]
+): Promise<void> {
+  const key = getAnnotationsStorageKey(cacheKey);
+  await chrome.storage.local.set({ [key]: notes });
+}
+
+export async function upsertPaperAnnotation(
+  cacheKey: string,
+  item: PaperHighlightNote
+): Promise<PaperHighlightNote[]> {
+  const notes = await loadPaperAnnotations(cacheKey);
+  const idx = notes.findIndex((n) => n.id === item.id);
+  if (idx >= 0) {
+    notes[idx] = { ...item, updatedAt: Date.now() };
+  } else {
+    notes.push(item);
+  }
+  await savePaperAnnotations(cacheKey, notes);
+  return notes;
+}
+
+export async function deletePaperAnnotation(
+  cacheKey: string,
+  highlightId: string
+): Promise<PaperHighlightNote[]> {
+  const notes = await loadPaperAnnotations(cacheKey);
+  const filtered = notes.filter((n) => n.id !== highlightId);
+  await savePaperAnnotations(cacheKey, filtered);
+  return filtered;
+}
+
+export async function countAnnotationsForCacheKeys(
+  keys: string[]
+): Promise<Record<string, number>> {
+  if (keys.length === 0) return {};
+  const storageKeys = keys.map((k) => getAnnotationsStorageKey(k));
+  const res = await chrome.storage.local.get(storageKeys);
+  const counts: Record<string, number> = {};
+  for (const k of keys) {
+    const arr = res[getAnnotationsStorageKey(k)];
+    counts[k] = Array.isArray(arr) ? arr.length : 0;
+  }
+  return counts;
+}
+
+/* ==================== Bookmarks & Custom Folders ==================== */
+
+export function getDefaultBookmarkFolders(): BookmarkFolder[] {
+  const now = Date.now();
+  return [
+    { id: 'default-reading', name: '精读中', createdAt: now },
+    { id: 'default-project', name: '课题相关', createdAt: now + 1 },
+    { id: 'default-report', name: '待汇报', createdAt: now + 2 },
+  ];
+}
+
+export async function loadBookmarkStore(): Promise<BookmarkStore> {
+  const res = await chrome.storage.local.get(BOOKMARKS_KEY);
+  const raw = res[BOOKMARKS_KEY] as BookmarkStore | undefined;
+  if (raw && Array.isArray(raw.folders) && raw.folders.length > 0 && Array.isArray(raw.papers)) {
+    return raw;
+  }
+  const initial: BookmarkStore = {
+    folders: getDefaultBookmarkFolders(),
+    papers: Array.isArray(raw?.papers) ? raw!.papers : [],
+  };
+  await chrome.storage.local.set({ [BOOKMARKS_KEY]: initial });
+  return initial;
+}
+
+export async function saveBookmarkStore(store: BookmarkStore): Promise<void> {
+  await chrome.storage.local.set({ [BOOKMARKS_KEY]: store });
+}
+
+export async function createBookmarkFolder(name: string): Promise<{ store: BookmarkStore; folder: BookmarkFolder }> {
+  const trimmed = name.trim();
+  const store = await loadBookmarkStore();
+  const folder: BookmarkFolder = {
+    id: `folder-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: trimmed || '未命名文件夹',
+    createdAt: Date.now(),
+  };
+  store.folders.push(folder);
+  await saveBookmarkStore(store);
+  return { store, folder };
+}
+
+export async function renameBookmarkFolder(id: string, name: string): Promise<BookmarkStore> {
+  const trimmed = name.trim();
+  const store = await loadBookmarkStore();
+  if (!trimmed) return store;
+  const folder = store.folders.find((f) => f.id === id);
+  if (folder) {
+    folder.name = trimmed;
+    await saveBookmarkStore(store);
+  }
+  return store;
+}
+
+export async function deleteBookmarkFolder(id: string): Promise<BookmarkStore> {
+  const store = await loadBookmarkStore();
+  if (store.folders.length <= 1) return store;
+  store.folders = store.folders.filter((f) => f.id !== id);
+  const fallbackId = store.folders[0].id;
+  for (const p of store.papers) {
+    if (p.folderId === id) {
+      p.folderId = fallbackId;
+      p.updatedAt = Date.now();
+    }
+  }
+  await saveBookmarkStore(store);
+  return store;
+}
+
+export async function upsertBookmarkedPaper(paper: BookmarkedPaper): Promise<BookmarkStore> {
+  const store = await loadBookmarkStore();
+  const targetFolderId = store.folders.some((f) => f.id === paper.folderId)
+    ? paper.folderId
+    : store.folders[0].id;
+  const idx = store.papers.findIndex((p) => p.cacheKey === paper.cacheKey);
+  if (idx >= 0) {
+    store.papers[idx] = { ...store.papers[idx], ...paper, folderId: targetFolderId, updatedAt: Date.now() };
+  } else {
+    store.papers.unshift({ ...paper, folderId: targetFolderId, updatedAt: Date.now() });
+  }
+  await saveBookmarkStore(store);
+  return store;
+}
+
+export async function removeBookmarkedPaper(cacheKey: string): Promise<BookmarkStore> {
+  const store = await loadBookmarkStore();
+  store.papers = store.papers.filter((p) => p.cacheKey !== cacheKey);
+  await saveBookmarkStore(store);
+  return store;
+}
+
+/* ==================== Journal Metrics Cache (7d TTL) ==================== */
+
+export async function loadCachedJournalMetrics(key: string): Promise<JournalMetrics | null> {
+  const storageKey = METRICS_PREFIX + key.toLowerCase();
+  const res = await chrome.storage.local.get(storageKey);
+  const item = res[storageKey] as JournalMetrics | undefined;
+  if (!item) return null;
+  if (Date.now() - item.updatedAt > METRICS_TTL_MS) return null;
+  return item;
+}
+
+export async function saveCachedJournalMetrics(key: string, metrics: JournalMetrics): Promise<void> {
+  const storageKey = METRICS_PREFIX + key.toLowerCase();
+  await chrome.storage.local.set({ [storageKey]: metrics });
+}
+
+/* ==================== Citation Graph Cache (3d TTL) ==================== */
+
+export async function loadCachedCitationGraph(key: string): Promise<CitationGraphData | null> {
+  const storageKey = CGRAPH_PREFIX + key.toLowerCase();
+  const res = await chrome.storage.local.get(storageKey);
+  const item = res[storageKey] as CitationGraphData | undefined;
+  if (!item) return null;
+  if (Date.now() - item.fetchedAt > CGRAPH_TTL_MS) return null;
+  return item;
+}
+
+export async function saveCachedCitationGraph(key: string, graph: CitationGraphData): Promise<void> {
+  const storageKey = CGRAPH_PREFIX + key.toLowerCase();
+  await chrome.storage.local.set({ [storageKey]: graph });
 }

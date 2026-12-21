@@ -1,0 +1,21 @@
+name = "papermentor-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+FREE_PAPER_LIMIT = "3"
+DAILY_MAX_REQUESTS = "500"
+
+# 可选（强烈推荐生产环境开启，用于持久化记录每位用户的 3 篇免费试用次数与授权码）：
+# 1. 运行: npx wrangler kv:namespace create PM_QUOTA_KV
+# 2. 取消下面两行注释，填入返回的 id
+# [[kv_namespaces]]
+# binding = "PM_QUOTA_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# 敏感密钥不要写在此文件中！请使用 Cloudflare Dashboard Variables & Secrets 或以下命令设置：
+# npx wrangler secret put DEEPSEEK_API_KEY
+# npx wrangler secret put BETA_PASSCODES         # 例如: PM2026,LAB-VIP-01
+# npx wrangler secret put GEMINI_API_KEY         # 可选：开启 gemini-2.5-flash 多模态看图
+# npx wrangler secret put OPENROUTER_API_KEY     # 可选：开启 claude-* 等模型路由
+# npx wrangler secret put OPENAI_API_KEY         # 可选：开启 gpt-4o / o3-mini 等模型路由

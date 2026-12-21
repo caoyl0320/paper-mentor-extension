@@ -115,6 +115,11 @@ function generateIconPng(size) {
 }
 
 async function build() {
+  const defaultProxyUrl = (process.env.PM_PROXY_URL || '').trim().replace(/\/+$/, '');
+  const esbuildDefine = {
+    __PM_DEFAULT_PROXY_URL__: JSON.stringify(defaultProxyUrl),
+  };
+
   fs.rmSync(distDir, { recursive: true, force: true });
   fs.mkdirSync(distDir, { recursive: true });
 
@@ -126,11 +131,12 @@ async function build() {
     fs.writeFileSync(path.join(iconsDir, `icon${size}.png`), generateIconPng(size));
   }
 
+  // Build A: IIFE scripts for background service worker, injected content script, and mic popup
   await esbuild.build({
     entryPoints: {
       background: 'src/background/index.ts',
       content: 'src/content/index.ts',
-      sidepanel: 'src/sidepanel/index.ts',
+      'mic-permission': 'src/mic-permission/index.ts',
     },
     bundle: true,
     outdir: distDir,
@@ -139,9 +145,37 @@ async function build() {
     sourcemap: false,
     minify: false,
     charset: 'utf8',
+    define: esbuildDefine,
   });
 
-  console.log('Build succeeded -> dist/');
+  // Build B: ESM bundle for Side Panel & Built-in PDF Viewer (supports pdfjs-dist@4 + xlsx + pptxgenjs)
+  await esbuild.build({
+    entryPoints: {
+      sidepanel: 'src/sidepanel/index.ts',
+      pdfviewer: 'src/pdfviewer/index.ts',
+    },
+    bundle: true,
+    outdir: distDir,
+    format: 'esm',
+    platform: 'browser',
+    target: ['chrome116'],
+    sourcemap: false,
+    minify: false,
+    charset: 'utf8',
+    define: esbuildDefine,
+  });
+
+  // Copy PDF.js worker for offline/MV3 CSP-safe PDF parsing
+  const pdfWorkerSrc = path.join(rootDir, 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs');
+  if (fs.existsSync(pdfWorkerSrc)) {
+    fs.copyFileSync(pdfWorkerSrc, path.join(distDir, 'pdf.worker.mjs'));
+  }
+
+  if (defaultProxyUrl) {
+    console.log(`Build succeeded -> dist/ (hosted proxy baked in: ${defaultProxyUrl}, zero API keys)`);
+  } else {
+    console.log('Build succeeded -> dist/ (default BYOK mode; set PM_PROXY_URL to pre-configure hosted trial)');
+  }
 }
 
 build().catch((err) => {

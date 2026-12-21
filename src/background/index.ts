@@ -1,3 +1,7 @@
+import { translateBatchTexts, translateSingleText } from '../lib/translate';
+import { fetchJournalMetricsAndOa } from '../lib/metrics';
+import { loadSettings } from '../lib/storage';
+
 // Background service worker: manages Chrome Side Panel behavior and message relay between content script & side panel
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -11,10 +15,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     const windowId = sender.tab?.windowId;
     if (tabId && chrome.sidePanel?.open) {
-      // Store pending figure focus request if user clicked "AI 精讲此图" on a specific figure in the journal page
       if (message.figureId) {
         chrome.storage.session
           ?.set({ pendingFocusFigureId: message.figureId, pendingFocusTimestamp: Date.now() })
+          .catch(() => {});
+      }
+      if (message.targetTab) {
+        chrome.storage.session
+          ?.set({ pendingTargetTab: message.targetTab, pendingFocusTimestamp: Date.now() })
+          .catch(() => {});
+      }
+      if (message.askText) {
+        chrome.storage.session
+          ?.set({ pendingAskText: message.askText, pendingFocusTimestamp: Date.now() })
           .catch(() => {});
       }
       chrome.sidePanel
@@ -28,6 +41,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 tabId,
               }).catch(() => {});
             }, 350);
+          }
+          if (message.targetTab) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: 'SWITCH_TAB_IN_PANEL',
+                targetTab: message.targetTab,
+                tabId,
+              }).catch(() => {});
+            }, 350);
+          }
+          if (message.askText) {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({
+                type: 'ASK_MENTOR_ABOUT_TEXT',
+                text: message.askText,
+                tabId,
+              }).catch(() => {});
+            }, 380);
           }
           sendResponse({ ok: true });
         })
@@ -44,5 +75,57 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     }
   }
+
+  if (message?.type === 'TRANSLATE_TEXT') {
+    loadSettings()
+      .then((settings) =>
+        translateSingleText(String(message.text || ''), String(message.targetLang || 'zh-CN'), settings)
+      )
+      .then((result) => sendResponse({ ok: true, result }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message?.type === 'TRANSLATE_BATCH') {
+    loadSettings()
+      .then((settings) =>
+        translateBatchTexts(
+          Array.isArray(message.texts) ? message.texts : [],
+          String(message.targetLang || 'zh-CN'),
+          settings
+        )
+      )
+      .then((results) => sendResponse({ ok: true, results }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message?.type === 'FETCH_JOURNAL_METRICS') {
+    loadSettings()
+      .then((settings) =>
+        fetchJournalMetricsAndOa({
+          journal: String(message.journal || ''),
+          doi: message.doi ? String(message.doi) : undefined,
+          title: message.title ? String(message.title) : undefined,
+          issn: message.issn ? String(message.issn) : undefined,
+          easyScholarKey: settings.easyScholarKey,
+        })
+      )
+      .then((metrics) => sendResponse({ ok: true, metrics }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message?.type === 'OPEN_PDF_VIEWER' && message.src) {
+    const q = new URLSearchParams();
+    q.set('src', String(message.src));
+    if (message.paperKey) q.set('paperKey', String(message.paperKey));
+    if (message.attId) q.set('attId', String(message.attId));
+    if (message.title) q.set('title', String(message.title));
+    chrome.tabs.create({ url: chrome.runtime.getURL(`pdf-viewer.html?${q.toString()}`), active: true });
+    sendResponse({ ok: true });
+    return true;
+  }
+
   return false;
 });

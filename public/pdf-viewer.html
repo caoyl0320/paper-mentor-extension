@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PaperMentor PDF 批注阅读器</title>
+  <link rel="stylesheet" href="pdf-viewer.css" />
+</head>
+<body>
+  <header class="pdf-toolbar" data-paper-mentor-injected="true">
+    <div class="pdf-tb-left">
+      <button type="button" id="btn-toggle-sidebar" class="tb-btn" title="展开/收起批注列表">☰ 批注</button>
+      <span class="pdf-logo">📖</span>
+      <span id="pdf-doc-title" class="pdf-title" title="">PaperMentor PDF 批注阅读器</span>
+    </div>
+    <div class="pdf-tb-center">
+      <button type="button" id="btn-prev-page" class="tb-btn" title="上一页">◀</button>
+      <input type="number" id="input-page-num" class="page-input" min="1" value="1" />
+      <span class="page-total">/ <span id="span-page-count">-</span></span>
+      <button type="button" id="btn-next-page" class="tb-btn" title="下一页">▶</button>
+      <span class="tb-sep"></span>
+      <button type="button" id="btn-zoom-out" class="tb-btn" title="缩小">－</button>
+      <span id="span-zoom-val" class="zoom-label">135%</span>
+      <button type="button" id="btn-zoom-in" class="tb-btn" title="放大">＋</button>
+      <button type="button" id="btn-zoom-fit" class="tb-btn" title="适合窗口宽度">适合宽度</button>
+    </div>
+    <div class="pdf-tb-right">
+      <select id="sel-pdf-trans-lang" class="tb-select" title="划词翻译目标语言"></select>
+      <button type="button" id="btn-open-orig-pdf" class="tb-btn" title="打开原始 PDF 链接">↗ 原文件</button>
+    </div>
+  </header>
+
+  <div class="pdf-layout">
+    <aside id="pdf-sidebar" class="pdf-sidebar collapsed" data-paper-mentor-injected="true">
+      <div class="pdf-sb-head">
+        <span>🖍️ 本文件批注 (<span id="pdf-ann-count">0</span>)</span>
+      </div>
+      <div class="pdf-sb-hint">拖选右侧任意文字即可 4 色高亮、写备注、多语种翻译，自动持久保存并与主论文同步！</div>
+      <div id="pdf-ann-list" class="pdf-ann-list"></div>
+    </aside>
+
+    <main id="pdf-viewport" class="pdf-viewport">
+      <div id="pdf-status-msg" class="pdf-status">⏳ 正在加载 PDF 文档与文本可选层...</div>
+      <div id="pdf-pages-container" class="pdf-pages-container"></div>
+    </main>
+  </div>
+
+  <script type="module" src="pdfviewer.js"></script>
+</body>
+</html>
