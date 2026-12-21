@@ -142,10 +142,11 @@ async function build() {
     charset: 'utf8',
   });
 
-  // Build B: ESM bundle for Side Panel (supports pdfjs-dist@4 + xlsx + pptxgenjs)
+  // Build B: ESM bundle for Side Panel & Built-in PDF Viewer (supports pdfjs-dist@4 + xlsx + pptxgenjs)
   await esbuild.build({
     entryPoints: {
       sidepanel: 'src/sidepanel/index.ts',
+      pdfviewer: 'src/pdfviewer/index.ts',
     },
     bundle: true,
     outdir: distDir,

@@ -16,6 +16,11 @@ export interface LlmSettings {
   visionApiKey: string;
   visionBaseUrl: string;
   visionModel: string;
+  /** v0.4 translation, Sci-Hub & journal metrics settings */
+  translateTargetLang?: string;
+  translateMode?: 'bilingual' | 'replace';
+  sciHubMirror?: string;
+  easyScholarKey?: string;
 }
 
 export interface PaperParagraph {
@@ -56,6 +61,12 @@ export interface PaperHighlightNote {
   note: string;
   createdAt: number;
   updatedAt: number;
+  /** v0.4 PDF & cross-tab locate metadata */
+  sourceType?: 'webpage' | 'pdf';
+  sourceUrl?: string;
+  attachmentId?: string;
+  attachmentTitle?: string;
+  pageNumber?: number;
 }
 
 export type AttachmentCategory =
@@ -276,4 +287,76 @@ export interface PptDeckSpec {
   relatedLiterature: RelatedLiteratureItem[];
   slides: PptSlideSpec[];
   totalWordCount?: number;
+}
+
+/* ==================== v0.4: Journal Metrics, Bookmarks & Citation Graph ==================== */
+
+export interface JournalMetrics {
+  journal: string;
+  issn?: string;
+  impactFactor?: number;
+  ifSource: 'curated_jcr' | 'openalex_2yr' | 'easyscholar';
+  jcrQuartile?: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  casQuartile?: string;
+  hIndex?: number;
+  citedByCount?: number;
+  oaPdfUrl?: string;
+  resolvedDoi?: string;
+  updatedAt: number;
+}
+
+export interface BookmarkFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface BookmarkedPaper {
+  cacheKey: string;
+  title: string;
+  url: string;
+  doi: string;
+  journal: string;
+  publishedDate?: string;
+  folderId: string;
+  impactFactor?: number;
+  jcrQuartile?: string;
+  casQuartile?: string;
+  citedByCount?: number;
+  oaPdfUrl?: string;
+  addedAt: number;
+  updatedAt: number;
+}
+
+export interface BookmarkStore {
+  folders: BookmarkFolder[];
+  papers: BookmarkedPaper[];
+}
+
+export interface CitationGraphNode {
+  id: string;
+  title: string;
+  authors?: string;
+  journal?: string;
+  year?: string;
+  doi?: string;
+  pmid?: string;
+  url: string;
+  citedByCount: number;
+  role: 'center' | 'reference' | 'citation';
+}
+
+export interface CitationGraphEdge {
+  source: string;
+  target: string;
+}
+
+export interface CitationGraphData {
+  centerId: string;
+  nodes: CitationGraphNode[];
+  edges: CitationGraphEdge[];
+  totalReferences: number;
+  totalCitations: number;
+  sourcesUsed: string[];
+  fetchedAt: number;
 }

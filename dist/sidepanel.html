@@ -28,21 +28,46 @@
       <div id="paper-meta-card" class="paper-meta-card">
         <div class="paper-badges">
           <span id="meta-journal" class="badge badge-teal">等待识别期刊网页...</span>
+          <span id="meta-if" class="badge badge-if hidden">IF --</span>
+          <span id="meta-quartile" class="badge badge-blue hidden">Q1</span>
+          <span id="meta-cited" class="badge badge-slate hidden">被引 --</span>
           <span id="meta-stats" class="badge badge-slate">-- 段 · -- 图</span>
         </div>
         <h1 id="meta-title" class="paper-title">请在左侧打开任意英文期刊论文网页（如 Nature / Cell / PMC / ScienceDirect / PNAS）</h1>
+
+        <!-- v0.4 Native PDF Hint Banner (shown when active tab is Chrome's built-in PDF viewer) -->
+        <div id="native-pdf-banner" class="native-pdf-banner hidden">
+          <span>检测到当前是原生 PDF 标签页，Chrome 限制插件注入。</span>
+          <button type="button" id="btn-open-in-pm-pdf" class="primary-btn btn-xs">📖 用 PaperMentor 阅读器打开（可批注定位）</button>
+        </div>
+
+        <!-- v0.4 Quick Paper Action Bar: Bookmark, Sci-Hub, OA PDF, Page Translate -->
+        <div class="quick-tool-bar">
+          <button type="button" id="btn-quick-bookmark" class="qt-btn" title="收藏当前论文到自定义文件夹">☆ 收藏</button>
+          <button type="button" id="btn-quick-scihub" class="qt-btn qt-scihub" title="在新标签页打开 Sci-Hub 下载该论文">🔓 Sci-Hub</button>
+          <button type="button" id="btn-quick-oa-pdf" class="qt-btn qt-oa hidden" title="在 PaperMentor 阅读器中打开官方免费 OA PDF">🟢 OA PDF</button>
+          <span class="qt-sep"></span>
+          <select id="sel-page-trans-lang" class="qt-select" title="选择翻译目标语言（42种全球主流语种）"></select>
+          <select id="sel-page-trans-mode" class="qt-select qt-mode" title="翻译显示模式">
+            <option value="bilingual">双语</option>
+            <option value="replace">仅译</option>
+          </select>
+          <button type="button" id="btn-toggle-page-trans" class="qt-btn qt-trans" title="一键翻译/还原当前论文网页">🌐 翻译</button>
+        </div>
       </div>
 
-      <!-- 8 Main Feature Tabs (Symmetric 4x2 pill grid) -->
+      <!-- 10 Main Feature Tabs (Symmetric 5x2 pill grid) -->
       <nav class="main-tabs">
         <button type="button" class="tab-btn active" data-tab="overview">🦴 骨架</button>
         <button type="button" class="tab-btn" data-tab="paragraphs">📖 逐段</button>
         <button type="button" class="tab-btn" data-tab="figures">🖼️ 图表</button>
         <button type="button" class="tab-btn" data-tab="voice">🎙️ 语音</button>
         <button type="button" class="tab-btn" id="tab-btn-annotations" data-tab="annotations">🖍️ 笔记</button>
-        <button type="button" class="tab-btn" id="tab-btn-attachments" data-tab="attachments">📎 审稿附件</button>
-        <button type="button" class="tab-btn" id="tab-btn-ppt" data-tab="ppt">🎞️ PPT生成</button>
-        <button type="button" class="tab-btn" data-tab="export">🎤 组会导出</button>
+        <button type="button" class="tab-btn" id="tab-btn-attachments" data-tab="attachments">📎 附件</button>
+        <button type="button" class="tab-btn" id="tab-btn-ppt" data-tab="ppt">🎞️ PPT</button>
+        <button type="button" class="tab-btn" id="tab-btn-citations" data-tab="citations">🕸️ 引文网</button>
+        <button type="button" class="tab-btn" id="tab-btn-bookmarks" data-tab="bookmarks">⭐ 收藏夹</button>
+        <button type="button" class="tab-btn" data-tab="export">🎤 导出</button>
       </nav>
     </header>
 
@@ -276,7 +301,56 @@
         </div>
       </section>
 
-      <!-- TAB 8: Lab Meeting PPT Outline, Q&A & Markdown Export -->
+      <!-- TAB 8: Citation & Reference Neural Graph -->
+      <section id="tab-citations" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="cg-toolbar">
+            <button type="button" id="btn-load-cgraph" class="primary-btn btn-sm">🕸️ 加载引文关系网</button>
+            <button type="button" id="btn-cgraph-home" class="ghost-btn btn-xs hidden">🎯 回到本文</button>
+            <span id="cgraph-stats-badge" class="badge badge-slate">尚未加载</span>
+          </div>
+          <div class="cg-controls-row">
+            <span class="cg-legend"><i class="dot-ref"></i>参考文献 (上游)</span>
+            <span class="cg-legend"><i class="dot-center"></i>当前论文</span>
+            <span class="cg-legend"><i class="dot-cite"></i>施引文献 (下游)</span>
+            <div class="cg-zoom-btns">
+              <button type="button" id="btn-cg-zoom-out" class="ghost-btn btn-xs">－</button>
+              <button type="button" id="btn-cg-reset" class="ghost-btn btn-xs">重置</button>
+              <button type="button" id="btn-cg-zoom-in" class="ghost-btn btn-xs">＋</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="citation-graph-stage" class="cg-stage">
+          <div class="empty-hint">点击上方「🕸️ 加载引文关系网」，自动聚合 OpenAlex + Europe PMC + 原文参考文献，生成可拖拽缩放的文献引用/被引用神经网络。<br/><br/>💡 <b>单击节点</b>查看详情与 Sci-Hub 下载；<b>双击节点</b>直接跳转该文献网页！</div>
+        </div>
+
+        <div id="citation-node-detail" class="cg-detail-card hidden"></div>
+
+        <details id="citation-list-drawer" class="ppt-lit-drawer hidden mt-8">
+          <summary id="citation-list-summary">📋 列表视图浏览（0 篇关联文献）</summary>
+          <div id="citation-list-body" class="cg-list-body"></div>
+        </details>
+      </section>
+
+      <!-- TAB 9: Custom Folder Bookmarks -->
+      <section id="tab-bookmarks" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="bm-folder-actions">
+            <button type="button" id="btn-bm-new-folder" class="primary-btn btn-xs">➕ 新建文件夹</button>
+            <button type="button" id="btn-bm-rename-folder" class="ghost-btn btn-xs">✏️ 重命名</button>
+            <button type="button" id="btn-bm-del-folder" class="ghost-btn btn-xs" style="color:#dc2626;">🗑️ 删文件夹</button>
+            <button type="button" id="btn-bm-export" class="ghost-btn btn-xs" style="margin-left:auto;">📤 导出</button>
+            <button type="button" id="btn-bm-import" class="ghost-btn btn-xs">📥 导入</button>
+            <input type="file" id="input-bm-import-file" accept=".json" class="hidden" />
+          </div>
+          <div id="bm-folder-chips" class="chip-row mt-6"></div>
+          <input type="search" id="bm-search-input" class="field-input mt-6" placeholder="🔍 搜索收藏的论文标题、期刊或 DOI..." />
+        </div>
+        <div id="bm-papers-list" class="bm-papers-list"></div>
+      </section>
+
+      <!-- TAB 10: Lab Meeting PPT Outline, Q&A & Markdown Export -->
       <section id="tab-export" class="tab-pane">
         <!-- Export Bar -->
         <div class="action-card">
@@ -315,7 +389,7 @@
     <div id="settings-modal" class="modal-backdrop hidden">
       <div class="modal-panel">
         <div class="modal-header">
-          <h2>⚙️ 大模型 API 设置</h2>
+          <h2>⚙️ 大模型与学术工具设置</h2>
           <button type="button" id="btn-close-settings" class="icon-btn">✕</button>
         </div>
         <div class="modal-body">
@@ -362,6 +436,19 @@
               <input type="text" id="cfg-vision-model" class="field-input" placeholder="qwen-vl-max" />
             </div>
           </div>
+
+          <hr class="divider" />
+          <div class="section-subtitle" style="margin-bottom:6px;">🔬 学术下载、影响因子与翻译设置</div>
+
+          <label class="field-label">Sci-Hub 下载镜像（支持下拉快选或自定义域名）</label>
+          <input type="text" id="cfg-scihub-mirror" class="field-input" placeholder="https://sci-hub.se" />
+          <div id="cfg-scihub-chips" class="chip-row mt-6"></div>
+
+          <label class="field-label mt-6">默认翻译目标语种（42 种全球主流语言）</label>
+          <select id="cfg-trans-lang" class="field-input"></select>
+
+          <label class="field-label mt-6">可选：EasyScholar SecretKey（留空也能查内置表与 OpenAlex 2yr-IF）</label>
+          <input type="password" id="cfg-easyscholar-key" class="field-input" placeholder="填写后可自动拉取官方最新中科院分区与精确 JCR IF" autocomplete="off" />
 
           <div id="cfg-test-result" class="test-result hidden"></div>
         </div>

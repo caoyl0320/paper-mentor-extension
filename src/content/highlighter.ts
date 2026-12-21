@@ -175,9 +175,9 @@ function commonPrefixLen(a: string, b: string): number {
   return count;
 }
 
-function findBestMatchOffsets(
+export function findBestMatchOffsets(
   fullText: string,
-  item: PaperHighlightNote
+  item: Pick<PaperHighlightNote, 'startOffset' | 'endOffset' | 'exact' | 'prefix' | 'suffix'>
 ): { start: number; end: number } | null {
   // 1. Fast path: exact structural offset match
   if (
@@ -337,4 +337,81 @@ export function restoreAllHighlightsToDom(items: PaperHighlightNote[], doc: Docu
     }
   }
   return restored;
+}
+
+export interface LocateHighlightQuery {
+  highlightId?: string;
+  exact?: string;
+  prefix?: string;
+  suffix?: string;
+  paragraphId?: string;
+  startOffset?: number;
+  endOffset?: number;
+}
+
+/**
+ * Multi-level highlight locator:
+ * 1. Existing <mark.pm-user-highlight[data-hl-id="..."]>
+ * 2. Text-quote fuzzy match (paragraph container first, then article/main/body)
+ * 3. Paragraph container element fallback
+ */
+export function locateHighlightInDom(
+  doc: Document,
+  query: LocateHighlightQuery
+): { element: HTMLElement | null; method: 'mark' | 'text_quote' | 'paragraph' | 'none' } {
+  if (query.highlightId) {
+    const escaped = safeCssEscape(query.highlightId);
+    const existingMark = doc.querySelector(
+      `mark.pm-user-highlight[data-hl-id="${escaped}"]`
+    ) as HTMLElement | null;
+    if (existingMark) {
+      return { element: existingMark, method: 'mark' };
+    }
+  }
+
+  const containers: Element[] = [];
+  if (query.paragraphId) {
+    const primary = doc.querySelector(
+      `[data-paper-mentor-pid="${safeCssEscape(query.paragraphId)}"]`
+    );
+    if (primary) containers.push(primary);
+  }
+  const fallbackRoot = doc.querySelector('article, main, [role="main"]') || doc.body;
+  if (fallbackRoot && !containers.includes(fallbackRoot)) {
+    containers.push(fallbackRoot);
+  }
+
+  const exact = (query.exact || '').trim();
+  if (exact.length >= 2) {
+    const matchItem = {
+      startOffset: typeof query.startOffset === 'number' ? query.startOffset : -1,
+      endOffset: typeof query.endOffset === 'number' ? query.endOffset : -1,
+      exact,
+      prefix: query.prefix || '',
+      suffix: query.suffix || '',
+    };
+
+    for (const container of containers) {
+      const { segments, fullText } = collectOriginalTextNodes(container, doc);
+      const match = findBestMatchOffsets(fullText, matchItem);
+      if (!match) continue;
+
+      const hitSeg = segments.find((seg) => seg.end > match.start && seg.start < match.end);
+      if (hitSeg?.node.parentElement) {
+        return { element: hitSeg.node.parentElement, method: 'text_quote' };
+      }
+      return { element: container as HTMLElement, method: 'text_quote' };
+    }
+  }
+
+  if (query.paragraphId) {
+    const paraEl = doc.querySelector(
+      `[data-paper-mentor-pid="${safeCssEscape(query.paragraphId)}"]`
+    ) as HTMLElement | null;
+    if (paraEl) {
+      return { element: paraEl, method: 'paragraph' };
+    }
+  }
+
+  return { element: null, method: 'none' };
 }

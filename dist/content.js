@@ -1100,9 +1100,85 @@ ${item.note}`);
     }
     return restored;
   }
+  function locateHighlightInDom(doc, query) {
+    if (query.highlightId) {
+      const escaped = safeCssEscape(query.highlightId);
+      const existingMark = doc.querySelector(
+        `mark.pm-user-highlight[data-hl-id="${escaped}"]`
+      );
+      if (existingMark) {
+        return { element: existingMark, method: "mark" };
+      }
+    }
+    const containers = [];
+    if (query.paragraphId) {
+      const primary = doc.querySelector(
+        `[data-paper-mentor-pid="${safeCssEscape(query.paragraphId)}"]`
+      );
+      if (primary) containers.push(primary);
+    }
+    const fallbackRoot = doc.querySelector('article, main, [role="main"]') || doc.body;
+    if (fallbackRoot && !containers.includes(fallbackRoot)) {
+      containers.push(fallbackRoot);
+    }
+    const exact = (query.exact || "").trim();
+    if (exact.length >= 2) {
+      const matchItem = {
+        startOffset: typeof query.startOffset === "number" ? query.startOffset : -1,
+        endOffset: typeof query.endOffset === "number" ? query.endOffset : -1,
+        exact,
+        prefix: query.prefix || "",
+        suffix: query.suffix || ""
+      };
+      for (const container of containers) {
+        const { segments, fullText } = collectOriginalTextNodes(container, doc);
+        const match = findBestMatchOffsets(fullText, matchItem);
+        if (!match) continue;
+        const hitSeg = segments.find((seg) => seg.end > match.start && seg.start < match.end);
+        if (hitSeg?.node.parentElement) {
+          return { element: hitSeg.node.parentElement, method: "text_quote" };
+        }
+        return { element: container, method: "text_quote" };
+      }
+    }
+    if (query.paragraphId) {
+      const paraEl = doc.querySelector(
+        `[data-paper-mentor-pid="${safeCssEscape(query.paragraphId)}"]`
+      );
+      if (paraEl) {
+        return { element: paraEl, method: "paragraph" };
+      }
+    }
+    return { element: null, method: "none" };
+  }
 
   // src/lib/storage.ts
+  var DEFAULT_SETTINGS = {
+    provider: "deepseek",
+    apiKey: "",
+    baseUrl: "https://api.deepseek.com",
+    model: "deepseek-chat",
+    enableVision: false,
+    visionProvider: "qwen_vl",
+    visionApiKey: "",
+    visionBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    visionModel: "qwen-vl-max",
+    translateTargetLang: "zh-CN",
+    translateMode: "bilingual",
+    sciHubMirror: "https://sci-hub.se",
+    easyScholarKey: ""
+  };
+  var SETTINGS_KEY = "paper_mentor_llm_settings_v1";
   var ANNOTATIONS_PREFIX = "paper_mentor_notes_v1:";
+  var METRICS_TTL_MS = 7 * 24 * 3600 * 1e3;
+  var CGRAPH_TTL_MS = 3 * 24 * 3600 * 1e3;
+  async function loadSettings() {
+    const res = await chrome.storage.local.get(SETTINGS_KEY);
+    return { ...DEFAULT_SETTINGS, ...res[SETTINGS_KEY] || {} };
+  }
+  async function saveSettings(settings) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+  }
   function getAnnotationsStorageKey(cacheKey) {
     return ANNOTATIONS_PREFIX + cacheKey;
   }
@@ -1134,12 +1210,212 @@ ${item.note}`);
     return filtered;
   }
 
+  // src/content/pageTranslator.ts
+  var state = {
+    active: false,
+    targetLang: "zh-CN",
+    mode: "bilingual",
+    translatedCount: 0
+  };
+  var originalHtmlMap = /* @__PURE__ */ new WeakMap();
+  var replacedElements = /* @__PURE__ */ new Set();
+  var SKIP_SELECTOR = [
+    "[data-paper-mentor-injected]",
+    "script",
+    "style",
+    "noscript",
+    "code",
+    "pre",
+    "math",
+    ".MathJax",
+    ".katex",
+    ".mjx-container",
+    "nav",
+    "header",
+    "footer",
+    "aside"
+  ].join(", ");
+  function collectTranslatableBlocks(doc) {
+    const root = doc.querySelector('article, main, [role="main"]') || doc.body;
+    if (!root) return [];
+    const candidates = Array.from(
+      root.querySelectorAll("h1, h2, h3, h4, p, li, figcaption, td, th, blockquote")
+    );
+    const result = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const el of candidates) {
+      if (seen.has(el)) continue;
+      if (el.closest(SKIP_SELECTOR)) continue;
+      if (el.tagName === "LI" && el.querySelector("p, h1, h2, h3, h4, blockquote")) continue;
+      if (el.tagName === "BLOCKQUOTE" && el.querySelector("p")) continue;
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll("[data-paper-mentor-injected]").forEach((n) => n.remove());
+      const txt = (clone.textContent || "").replace(/\s+/g, " ").trim();
+      if (txt.length < 4) continue;
+      if (/^[\d\s.,;:()[\]{}\-–—/=+×%<>±]+$/.test(txt)) continue;
+      seen.add(el);
+      result.push(el);
+    }
+    return result;
+  }
+  function getPageTranslationState() {
+    return { ...state };
+  }
+  function restorePageTranslation(doc) {
+    doc.querySelectorAll(".pm-trans-block").forEach((el) => el.remove());
+    for (const el of replacedElements) {
+      const orig = originalHtmlMap.get(el);
+      if (orig !== void 0) {
+        el.innerHTML = orig;
+        el.removeAttribute("data-pm-translated");
+        originalHtmlMap.delete(el);
+      }
+    }
+    replacedElements.clear();
+    doc.querySelectorAll("[data-pm-orig-html]").forEach((el) => {
+      const htmlEl = el;
+      const orig = htmlEl.getAttribute("data-pm-orig-html");
+      if (orig !== null) {
+        htmlEl.innerHTML = orig;
+        htmlEl.removeAttribute("data-pm-orig-html");
+        htmlEl.removeAttribute("data-pm-translated");
+      }
+    });
+    state.active = false;
+    state.translatedCount = 0;
+    return getPageTranslationState();
+  }
+  async function applyPageTranslation(doc, targetLang, mode, translateBatchFn, onProgress) {
+    restorePageTranslation(doc);
+    const blocks = collectTranslatableBlocks(doc);
+    if (blocks.length === 0) {
+      state.active = true;
+      state.targetLang = targetLang;
+      state.mode = mode;
+      state.translatedCount = 0;
+      return getPageTranslationState();
+    }
+    const texts = blocks.map((el) => {
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll("[data-paper-mentor-injected]").forEach((n) => n.remove());
+      return (clone.textContent || "").replace(/\s+/g, " ").trim();
+    });
+    const batchSize = 14;
+    let done = 0;
+    for (let i = 0; i < blocks.length; i += batchSize) {
+      const sliceBlocks = blocks.slice(i, i + batchSize);
+      const sliceTexts = texts.slice(i, i + batchSize);
+      const translatedSlice = await translateBatchFn(sliceTexts, targetLang);
+      for (let j = 0; j < sliceBlocks.length; j++) {
+        const el = sliceBlocks[j];
+        const translated = (translatedSlice[j] || "").trim();
+        if (!translated) continue;
+        if (mode === "bilingual") {
+          const div = doc.createElement("div");
+          div.className = "pm-trans-block";
+          div.setAttribute("data-paper-mentor-injected", "true");
+          div.setAttribute("data-pm-trans-lang", targetLang);
+          div.textContent = translated;
+          el.insertAdjacentElement("afterend", div);
+        } else {
+          if (!originalHtmlMap.has(el)) {
+            originalHtmlMap.set(el, el.innerHTML);
+            el.setAttribute("data-pm-orig-html", el.innerHTML);
+          }
+          el.textContent = translated;
+          el.setAttribute("data-pm-translated", targetLang);
+          replacedElements.add(el);
+        }
+        done++;
+      }
+      onProgress?.(done, blocks.length);
+    }
+    state.active = true;
+    state.targetLang = targetLang;
+    state.mode = mode;
+    state.translatedCount = done;
+    return getPageTranslationState();
+  }
+
+  // src/lib/translate.ts
+  var TRANSLATE_LANGUAGES = [
+    { code: "zh-CN", label: "简体中文", nativeName: "简体中文" },
+    { code: "zh-TW", label: "繁体中文", nativeName: "繁體中文" },
+    { code: "en", label: "英语", nativeName: "English" },
+    { code: "ja", label: "日语", nativeName: "日本語" },
+    { code: "ko", label: "韩语", nativeName: "한국어" },
+    { code: "fr", label: "法语", nativeName: "Français" },
+    { code: "de", label: "德语", nativeName: "Deutsch" },
+    { code: "es", label: "西班牙语", nativeName: "Español" },
+    { code: "pt", label: "葡萄牙语", nativeName: "Português" },
+    { code: "ru", label: "俄语", nativeName: "Русский" },
+    { code: "ar", label: "阿拉伯语", nativeName: "العربية" },
+    { code: "hi", label: "印地语", nativeName: "हिन्दी" },
+    { code: "it", label: "意大利语", nativeName: "Italiano" },
+    { code: "nl", label: "荷兰语", nativeName: "Nederlands" },
+    { code: "tr", label: "土耳其语", nativeName: "Türkçe" },
+    { code: "vi", label: "越南语", nativeName: "Tiếng Việt" },
+    { code: "th", label: "泰语", nativeName: "ไทย" },
+    { code: "id", label: "印尼语", nativeName: "Bahasa Indonesia" },
+    { code: "ms", label: "马来语", nativeName: "Bahasa Melayu" },
+    { code: "pl", label: "波兰语", nativeName: "Polski" },
+    { code: "uk", label: "乌克兰语", nativeName: "Українська" },
+    { code: "sv", label: "瑞典语", nativeName: "Svenska" },
+    { code: "fa", label: "波斯语", nativeName: "فارسی" },
+    { code: "he", label: "希伯来语", nativeName: "עברית" },
+    { code: "bn", label: "孟加拉语", nativeName: "বাংলা" },
+    { code: "ur", label: "乌尔都语", nativeName: "اردو" },
+    { code: "el", label: "希腊语", nativeName: "Ελληνικά" },
+    { code: "cs", label: "捷克语", nativeName: "Čeština" },
+    { code: "ro", label: "罗马尼亚语", nativeName: "Română" },
+    { code: "hu", label: "匈牙利语", nativeName: "Magyar" },
+    { code: "da", label: "丹麦语", nativeName: "Dansk" },
+    { code: "fi", label: "芬兰语", nativeName: "Suomi" },
+    { code: "no", label: "挪威语", nativeName: "Norsk" },
+    { code: "ta", label: "泰米尔语", nativeName: "தமிழ்" },
+    { code: "te", label: "泰卢固语", nativeName: "తెలుగు" },
+    { code: "sw", label: "斯瓦希里语", nativeName: "Kiswahili" },
+    { code: "tl", label: "菲律宾语", nativeName: "Filipino" },
+    { code: "bg", label: "保加利亚语", nativeName: "Български" },
+    { code: "hr", label: "克罗地亚语", nativeName: "Hrvatski" },
+    { code: "sk", label: "斯洛伐克语", nativeName: "Slovenčina" },
+    { code: "sr", label: "塞尔维亚语", nativeName: "Српски" },
+    { code: "ca", label: "加泰罗尼亚语", nativeName: "Català" }
+  ];
+  function getLanguageLabel(code) {
+    const found = TRANSLATE_LANGUAGES.find((l) => l.code === code);
+    return found ? `${found.label}` : code;
+  }
+
+  // src/lib/metrics.ts
+  function cleanDoi(raw) {
+    if (!raw) return "";
+    const m = raw.match(/10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/);
+    return m ? m[0].replace(/[.,;)\]]+$/, "") : "";
+  }
+  function buildSciHubUrl(doiOrUrl, mirror = "https://sci-hub.se") {
+    const base = (mirror || "https://sci-hub.se").trim().replace(/\/+$/, "");
+    const doi = cleanDoi(doiOrUrl);
+    if (doi) {
+      return `${base}/${doi}`;
+    }
+    const cleanUrl = (doiOrUrl || "").trim();
+    if (/^https?:\/\//i.test(cleanUrl)) {
+      return `${base}/${cleanUrl}`;
+    }
+    return base;
+  }
+
   // src/content/index.ts
   var cachedFiguresMap = /* @__PURE__ */ new Map();
   var currentPaperCacheKey = "";
   var currentPaperParagraphs = [];
   var currentAnnotations = [];
   var pendingSelectionRange = null;
+  var currentSciHubMirror = "https://sci-hub.se";
+  var currentTranslateLang = "zh-CN";
+  var currentTranslateMode = "bilingual";
+  var lastMetricsBarKey = "";
   var ACADEMIC_HOSTS = [
     "nature.com",
     "springer.com",
@@ -1300,10 +1576,19 @@ ${item.note}`);
       cachedFiguresMap.set(f.id, f);
     }
     syncHighlightsOnPage(paper.cacheKey);
+    injectJournalMetricsBarAsync(paper.title, paper.journal, paper.doi, paper.cacheKey);
     if (!document.getElementById("pm-floating-dock")) {
       const dock = document.createElement("div");
       dock.id = "pm-floating-dock";
       dock.setAttribute("data-paper-mentor-injected", "true");
+      const transBtn = document.createElement("button");
+      transBtn.id = "pm-floating-translate-btn";
+      transBtn.type = "button";
+      transBtn.innerHTML = "<span>🌐 翻译网页</span>";
+      transBtn.title = "一键开启/关闭整页翻译（可在侧边栏切换 40+ 全球语言与双语/仅译文模式）";
+      transBtn.addEventListener("click", () => {
+        toggleFloatingPageTranslation();
+      });
       const voiceBtn = document.createElement("button");
       voiceBtn.id = "pm-floating-voice-btn";
       voiceBtn.type = "button";
@@ -1322,6 +1607,7 @@ ${item.note}`);
         chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" }).catch(() => {
         });
       });
+      dock.appendChild(transBtn);
       dock.appendChild(voiceBtn);
       dock.appendChild(pill);
       document.body.appendChild(dock);
@@ -1376,14 +1662,17 @@ ${item.note}`);
   function clearInlineParagraphAnnotations() {
     document.querySelectorAll(".pm-inline-mentor-card").forEach((el) => el.remove());
   }
+  function flashElement(el) {
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.remove("pm-highlight-pulse", "pm-locate-flash");
+    void el.offsetWidth;
+    el.classList.add("pm-highlight-pulse", "pm-locate-flash");
+    setTimeout(() => el.classList.remove("pm-highlight-pulse", "pm-locate-flash"), 3600);
+  }
   function scrollAndHighlightElement(selector) {
     const el = document.querySelector(selector);
     if (!el) return false;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    el.classList.remove("pm-highlight-pulse");
-    void el.offsetWidth;
-    el.classList.add("pm-highlight-pulse");
-    setTimeout(() => el.classList.remove("pm-highlight-pulse"), 3200);
+    flashElement(el);
     return true;
   }
   function clearVoiceSpotlight() {
@@ -1496,20 +1785,22 @@ ${item.note}`);
     currentPaperCacheKey = paper.cacheKey;
     currentPaperParagraphs = paper.paragraphs;
   }
-  async function createAndSaveHighlightFromPending(color, openNoteEditor) {
-    if (!pendingSelectionRange) return;
+  async function createAndSaveHighlightFromPending(color, openNoteEditor, initialNote = "") {
+    if (!pendingSelectionRange) return null;
     ensurePaperContextInitialized();
-    if (!currentPaperCacheKey) return;
+    if (!currentPaperCacheKey) return null;
     const noteItem = serializeRangeToHighlight(pendingSelectionRange, document, {
       cacheKey: currentPaperCacheKey,
       color,
-      note: "",
+      note: initialNote,
       paragraphs: currentPaperParagraphs
     });
     pendingSelectionRange = null;
     window.getSelection()?.removeAllRanges();
     hideSelectionToolbar();
-    if (!noteItem) return;
+    if (!noteItem) return null;
+    noteItem.sourceType = "webpage";
+    noteItem.sourceUrl = location.href.split("#")[0];
     applyHighlightToDom(noteItem, document);
     currentAnnotations = await upsertPaperAnnotation(currentPaperCacheKey, noteItem);
     if (openNoteEditor) {
@@ -1520,6 +1811,7 @@ ${item.note}`);
         openHighlightEditorPopover(noteItem, markEl);
       }
     }
+    return noteItem;
   }
   function openHighlightEditorPopover(item, anchorEl) {
     closeHighlightEditor();
@@ -1593,12 +1885,223 @@ ${item.note}`);
       closeHighlightEditor();
     });
   }
+  function closeTranslatePopover() {
+    document.getElementById("pm-translate-popover")?.remove();
+  }
+  async function requestTranslateSingle(text, targetLang) {
+    const resp = await chrome.runtime.sendMessage({
+      type: "TRANSLATE_TEXT",
+      text,
+      targetLang
+    });
+    if (resp?.ok && resp.result) {
+      return resp.result;
+    }
+    throw new Error(resp?.error || "翻译服务暂时不可用");
+  }
+  async function requestTranslateBatch(texts, targetLang) {
+    const resp = await chrome.runtime.sendMessage({
+      type: "TRANSLATE_BATCH",
+      texts,
+      targetLang
+    });
+    if (resp?.ok && Array.isArray(resp.results)) {
+      return resp.results;
+    }
+    throw new Error(resp?.error || "批量翻译失败");
+  }
+  function openTranslatePopover(sourceText, anchorRect) {
+    closeTranslatePopover();
+    hideSelectionToolbar();
+    const top = Math.min(window.innerHeight - 280, Math.max(12, anchorRect.bottom + 8));
+    const left = Math.min(window.innerWidth - 360, Math.max(12, anchorRect.left));
+    const pop = document.createElement("div");
+    pop.id = "pm-translate-popover";
+    pop.setAttribute("data-paper-mentor-injected", "true");
+    pop.style.top = `${top}px`;
+    pop.style.left = `${left}px`;
+    const optionsHtml = TRANSLATE_LANGUAGES.map(
+      (l) => `<option value="${escapeHtml(l.code)}" ${l.code === currentTranslateLang ? "selected" : ""}>${escapeHtml(l.label)} (${escapeHtml(l.nativeName)})</option>`
+    ).join("");
+    pop.innerHTML = `
+    <div class="pm-tr-head">
+      <span class="pm-tr-title">🌐 划词翻译</span>
+      <select class="pm-tr-lang-select">${optionsHtml}</select>
+      <button type="button" class="pm-tr-close" title="关闭">✕</button>
+    </div>
+    <div class="pm-tr-source">${escapeHtml(sourceText.slice(0, 220))}${sourceText.length > 220 ? "…" : ""}</div>
+    <div class="pm-tr-result">⏳ 正在翻译...</div>
+    <div class="pm-tr-dict" style="display:none;"></div>
+    <div class="pm-tr-actions">
+      <button type="button" class="pm-ed-btn" data-tr-act="speak" title="朗读原文">🔊 朗读</button>
+      <button type="button" class="pm-ed-btn" data-tr-act="copy">📋 复制</button>
+      <button type="button" class="pm-ed-btn pm-ed-save" data-tr-act="note">📝 存入备注</button>
+      <span class="pm-tr-meta"></span>
+    </div>
+  `;
+    document.body.appendChild(pop);
+    const selectEl = pop.querySelector(".pm-tr-lang-select");
+    const resultEl = pop.querySelector(".pm-tr-result");
+    const dictEl = pop.querySelector(".pm-tr-dict");
+    const metaEl = pop.querySelector(".pm-tr-meta");
+    let lastTranslated = "";
+    const runTranslate = async (lang) => {
+      resultEl.textContent = "⏳ 正在翻译...";
+      dictEl.style.display = "none";
+      dictEl.innerHTML = "";
+      try {
+        const res = await requestTranslateSingle(sourceText, lang);
+        lastTranslated = res.translatedText;
+        resultEl.textContent = res.translatedText || "（无译文）";
+        const srcTag = res.detectedSourceLang ? `${res.detectedSourceLang} → ${lang}` : lang;
+        metaEl.textContent = `${srcTag} · ${res.engine === "llm" ? "AI" : "Gtx"}`;
+        if (res.dictEntries && res.dictEntries.length > 0) {
+          dictEl.innerHTML = res.dictEntries.map(
+            (d) => `<div class="pm-tr-dict-row"><span class="pm-tr-pos">${escapeHtml(d.pos)}</span>${escapeHtml(d.terms.join("；"))}</div>`
+          ).join("");
+          dictEl.style.display = "block";
+        }
+      } catch (err) {
+        resultEl.textContent = `❌ 翻译失败：${err.message || err}`;
+      }
+    };
+    pop.querySelector(".pm-tr-close")?.addEventListener("click", closeTranslatePopover);
+    selectEl.addEventListener("change", async () => {
+      currentTranslateLang = selectEl.value;
+      try {
+        const s = await loadSettings();
+        await saveSettings({ ...s, translateTargetLang: currentTranslateLang });
+      } catch {
+      }
+      runTranslate(currentTranslateLang);
+    });
+    pop.querySelector('[data-tr-act="speak"]')?.addEventListener("click", () => {
+      if (typeof speechSynthesis !== "undefined") {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(sourceText.slice(0, 300));
+        u.lang = "en-US";
+        speechSynthesis.speak(u);
+      }
+    });
+    pop.querySelector('[data-tr-act="copy"]')?.addEventListener("click", async (e) => {
+      if (!lastTranslated) return;
+      try {
+        await navigator.clipboard.writeText(lastTranslated);
+        e.target.textContent = "✓ 已复制";
+        setTimeout(() => {
+          e.target.textContent = "📋 复制";
+        }, 1400);
+      } catch {
+      }
+    });
+    pop.querySelector('[data-tr-act="note"]')?.addEventListener("click", async () => {
+      if (pendingSelectionRange) {
+        await createAndSaveHighlightFromPending("blue", false, lastTranslated ? `[译] ${lastTranslated}` : "");
+      }
+      closeTranslatePopover();
+    });
+    runTranslate(currentTranslateLang);
+  }
+  function updateFloatingTranslateButtonUi() {
+    const btn = document.getElementById("pm-floating-translate-btn");
+    if (!btn) return;
+    const st = getPageTranslationState();
+    btn.classList.toggle("active", st.active);
+    btn.innerHTML = st.active ? `<span>🌐 已译·${escapeHtml(getLanguageLabel(st.targetLang))}（点此还原）</span>` : "<span>🌐 翻译网页</span>";
+  }
+  async function toggleFloatingPageTranslation(forceLang, forceMode) {
+    const st = getPageTranslationState();
+    if (!forceLang && !forceMode && st.active) {
+      restorePageTranslation(document);
+      updateFloatingTranslateButtonUi();
+      return;
+    }
+    const targetLang = forceLang || currentTranslateLang || "zh-CN";
+    const mode = forceMode || currentTranslateMode || "bilingual";
+    currentTranslateLang = targetLang;
+    currentTranslateMode = mode;
+    const btn = document.getElementById("pm-floating-translate-btn");
+    if (btn) btn.innerHTML = "<span>⏳ 正在翻译网页...</span>";
+    try {
+      await applyPageTranslation(
+        document,
+        targetLang,
+        mode,
+        requestTranslateBatch,
+        (done, total) => {
+          if (btn) btn.innerHTML = `<span>⏳ 翻译中 ${done}/${total}...</span>`;
+        }
+      );
+    } catch {
+    }
+    updateFloatingTranslateButtonUi();
+  }
+  function renderJournalMetricsBar(metrics, fallbackDoi) {
+    const existing = document.getElementById("pm-journal-metrics-bar");
+    if (existing) existing.remove();
+    const h1 = document.querySelector("article h1, main h1, h1.c-article-title, h1");
+    if (!h1) return;
+    const bar = document.createElement("div");
+    bar.id = "pm-journal-metrics-bar";
+    bar.setAttribute("data-paper-mentor-injected", "true");
+    const doi = metrics.resolvedDoi || fallbackDoi || "";
+    const ifLabel = metrics.impactFactor !== void 0 ? metrics.ifSource === "openalex_2yr" ? `2yr-IF ≈ ${metrics.impactFactor}` : `IF ${metrics.impactFactor}` : "";
+    const sciHubUrl = buildSciHubUrl(doi || location.href, currentSciHubMirror);
+    bar.innerHTML = `
+    <span style="font-weight:700;color:#0f766e;">📊 ${escapeHtml(metrics.journal)}</span>
+    ${ifLabel ? `<span class="pm-jm-badge pm-jm-if" title="来源: ${metrics.ifSource === "easyscholar" ? "EasyScholar 官方" : metrics.ifSource === "curated_jcr" ? "JCR 参考值" : "OpenAlex 2年均引"}">${escapeHtml(ifLabel)}</span>` : ""}
+    ${metrics.jcrQuartile ? `<span class="pm-jm-badge pm-jm-q">JCR ${escapeHtml(metrics.jcrQuartile)}</span>` : ""}
+    ${metrics.casQuartile ? `<span class="pm-jm-badge pm-jm-cas">${escapeHtml(metrics.casQuartile)}</span>` : ""}
+    ${metrics.hIndex ? `<span class="pm-jm-badge pm-jm-cite">h-index ${metrics.hIndex}</span>` : ""}
+    ${typeof metrics.citedByCount === "number" ? `<span class="pm-jm-badge pm-jm-cite">被引 ${metrics.citedByCount}</span>` : ""}
+    <span class="pm-jm-spacer"></span>
+    ${metrics.oaPdfUrl ? `<button type="button" class="pm-jm-btn pm-jm-oa" data-jm-oa="1" title="在 PaperMentor PDF 阅读器中打开官方免费 PDF（支持批注和定位）">🟢 免费OA PDF</button>` : ""}
+    <a class="pm-jm-btn pm-jm-scihub" href="${escapeHtml(sciHubUrl)}" target="_blank" rel="noopener" title="新标签页打开 Sci-Hub 下载该文献">🔓 Sci-Hub 下载</a>
+    <button type="button" class="pm-jm-close" title="隐藏指标栏">✕</button>
+  `;
+    bar.querySelector('[data-jm-oa="1"]')?.addEventListener("click", () => {
+      if (!metrics.oaPdfUrl) return;
+      chrome.runtime.sendMessage({
+        type: "OPEN_PDF_VIEWER",
+        src: metrics.oaPdfUrl,
+        paperKey: currentPaperCacheKey,
+        title: h1.textContent?.trim() || "OA PDF"
+      }).catch(() => {
+        window.open(metrics.oaPdfUrl, "_blank", "noopener");
+      });
+    });
+    bar.querySelector(".pm-jm-close")?.addEventListener("click", () => bar.remove());
+    h1.insertAdjacentElement("afterend", bar);
+  }
+  async function injectJournalMetricsBarAsync(title, journal, doi, cacheKey) {
+    if (!cacheKey || cacheKey === lastMetricsBarKey) return;
+    lastMetricsBarKey = cacheKey;
+    try {
+      const s = await loadSettings();
+      if (s.sciHubMirror) currentSciHubMirror = s.sciHubMirror;
+      if (s.translateTargetLang) currentTranslateLang = s.translateTargetLang;
+      if (s.translateMode) currentTranslateMode = s.translateMode;
+    } catch {
+    }
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "FETCH_JOURNAL_METRICS",
+        journal,
+        doi,
+        title
+      });
+      if (resp?.ok && resp.metrics) {
+        renderJournalMetricsBar(resp.metrics, doi);
+      }
+    } catch {
+    }
+  }
   function showSelectionToolbar(range) {
     hideSelectionToolbar();
     const rect = range.getBoundingClientRect();
     if (!rect || rect.width === 0 && rect.height === 0) return;
     const top = Math.max(8, rect.top - 46);
-    const left = Math.min(window.innerWidth - 270, Math.max(10, rect.left + rect.width / 2 - 125));
+    const left = Math.min(window.innerWidth - 335, Math.max(10, rect.left + rect.width / 2 - 165));
     const bar = document.createElement("div");
     bar.id = "pm-selection-toolbar";
     bar.setAttribute("data-paper-mentor-injected", "true");
@@ -1610,6 +2113,7 @@ ${item.note}`);
     <button type="button" class="pm-sel-color" data-hl-color="blue" title="蓝色高亮（机制/术语）">🔵</button>
     <button type="button" class="pm-sel-color" data-hl-color="pink" title="粉色高亮（疑问/启发）">🩷</button>
     <span class="pm-sel-sep"></span>
+    <button type="button" class="pm-sel-action pm-sel-trans" data-hl-act="translate">🌐 翻译</button>
     <button type="button" class="pm-sel-action" data-hl-act="note">📝 备注</button>
     <button type="button" class="pm-sel-action pm-sel-ask" data-hl-act="ask">🎙️ 问导师</button>
   `;
@@ -1622,6 +2126,14 @@ ${item.note}`);
         const color = btn.getAttribute("data-hl-color") || "yellow";
         createAndSaveHighlightFromPending(color, false);
       });
+    });
+    bar.querySelector('[data-hl-act="translate"]')?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const txt = pendingSelectionRange?.toString().trim() || "";
+      const r = pendingSelectionRange?.getBoundingClientRect() || rect;
+      if (txt) {
+        openTranslatePopover(txt, r);
+      }
     });
     bar.querySelector('[data-hl-act="note"]')?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1673,6 +2185,9 @@ ${item.note}`);
       }
       if (!target?.closest("#pm-highlight-editor") && !target?.closest(".pm-user-highlight") && !target?.closest(".pm-hl-note-pill")) {
         closeHighlightEditor();
+      }
+      if (!target?.closest("#pm-translate-popover") && !target?.closest('[data-hl-act="translate"]')) {
+        closeTranslatePopover();
       }
     });
     document.addEventListener("click", (e) => {
@@ -1746,11 +2261,59 @@ ${item.note}`);
       sendResponse({ ok: true });
       return true;
     }
-    if (message?.type === "SCROLL_TO_HIGHLIGHT") {
-      const found = scrollAndHighlightElement(
-        `mark.pm-user-highlight[data-hl-id="${CSS.escape(message.highlightId)}"]`
-      );
-      sendResponse({ ok: found });
+    if (message?.type === "LOCATE_HIGHLIGHT" || message?.type === "SCROLL_TO_HIGHLIGHT") {
+      const query = {
+        highlightId: message.highlightId,
+        exact: message.exact,
+        prefix: message.prefix,
+        suffix: message.suffix,
+        paragraphId: message.paragraphId,
+        startOffset: message.startOffset,
+        endOffset: message.endOffset
+      };
+      (async () => {
+        ensurePaperContextInitialized();
+        let res = locateHighlightInDom(document, query);
+        if (!res.element && currentPaperCacheKey) {
+          await syncHighlightsOnPage(currentPaperCacheKey);
+          res = locateHighlightInDom(document, query);
+        }
+        if (!res.element) {
+          try {
+            const fresh = extractPaperFromDocument(document, location.href);
+            currentPaperParagraphs = fresh.paragraphs;
+            if (currentPaperCacheKey) {
+              restoreAllHighlightsToDom(currentAnnotations, document);
+            }
+          } catch {
+          }
+          res = locateHighlightInDom(document, query);
+        }
+        if (res.element) {
+          flashElement(res.element);
+          sendResponse({ ok: true, method: res.method });
+        } else {
+          sendResponse({ ok: false, method: "none" });
+        }
+      })();
+      return true;
+    }
+    if (message?.type === "TRANSLATE_PAGE") {
+      toggleFloatingPageTranslation(message.targetLang, message.mode).then(() => {
+        sendResponse({ ok: true, state: getPageTranslationState() });
+      }).catch((err) => {
+        sendResponse({ ok: false, error: String(err) });
+      });
+      return true;
+    }
+    if (message?.type === "RESTORE_PAGE") {
+      const st = restorePageTranslation(document);
+      updateFloatingTranslateButtonUi();
+      sendResponse({ ok: true, state: st });
+      return true;
+    }
+    if (message?.type === "GET_TRANSLATE_STATE") {
+      sendResponse({ ok: true, state: getPageTranslationState() });
       return true;
     }
     if (message?.type === "FETCH_ATTACHMENT_BASE64") {
@@ -1765,16 +2328,28 @@ ${item.note}`);
       return true;
     }
     if (message?.type === "SCROLL_TO_PARAGRAPH") {
-      const found = scrollAndHighlightElement(
-        `[data-paper-mentor-pid="${CSS.escape(message.paragraphId)}"]`
-      );
+      const sel = `[data-paper-mentor-pid="${CSS.escape(message.paragraphId)}"]`;
+      let found = scrollAndHighlightElement(sel);
+      if (!found) {
+        try {
+          extractPaperFromDocument(document, location.href);
+          found = scrollAndHighlightElement(sel);
+        } catch {
+        }
+      }
       sendResponse({ ok: found });
       return true;
     }
     if (message?.type === "SCROLL_TO_FIGURE") {
-      const found = scrollAndHighlightElement(
-        `[data-paper-mentor-fid="${CSS.escape(message.figureId)}"]`
-      );
+      const sel = `[data-paper-mentor-fid="${CSS.escape(message.figureId)}"]`;
+      let found = scrollAndHighlightElement(sel);
+      if (!found) {
+        try {
+          extractPaperFromDocument(document, location.href);
+          found = scrollAndHighlightElement(sel);
+        } catch {
+        }
+      }
       sendResponse({ ok: found });
       return true;
     }

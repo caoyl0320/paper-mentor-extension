@@ -1,6 +1,7 @@
 import { extractPaperFromDocument } from './parsers';
 import {
   HighlightColor,
+  JournalMetrics,
   PaperFigure,
   PaperHighlightNote,
   PaperParagraph,
@@ -9,6 +10,8 @@ import {
 } from '../types/paper';
 import {
   applyHighlightToDom,
+  locateHighlightInDom,
+  LocateHighlightQuery,
   removeHighlightFromDom,
   restoreAllHighlightsToDom,
   serializeRangeToHighlight,
@@ -17,14 +20,28 @@ import {
   deletePaperAnnotation,
   getAnnotationsStorageKey,
   loadPaperAnnotations,
+  loadSettings,
+  saveSettings,
   upsertPaperAnnotation,
 } from '../lib/storage';
+import {
+  applyPageTranslation,
+  getPageTranslationState,
+  PageTranslateMode,
+  restorePageTranslation,
+} from './pageTranslator';
+import { getLanguageLabel, TRANSLATE_LANGUAGES, TranslateResult } from '../lib/translate';
+import { buildSciHubUrl } from '../lib/metrics';
 
 const cachedFiguresMap = new Map<string, PaperFigure>();
 let currentPaperCacheKey = '';
 let currentPaperParagraphs: PaperParagraph[] = [];
 let currentAnnotations: PaperHighlightNote[] = [];
 let pendingSelectionRange: Range | null = null;
+let currentSciHubMirror = 'https://sci-hub.se';
+let currentTranslateLang = 'zh-CN';
+let currentTranslateMode: PageTranslateMode = 'bilingual';
+let lastMetricsBarKey = '';
 
 const ACADEMIC_HOSTS = [
   'nature.com',
@@ -214,11 +231,23 @@ function enhancePageFiguresAndFloatingPill() {
   // Restore saved highlights & notes automatically on page open
   syncHighlightsOnPage(paper.cacheKey);
 
-  // 1. Floating bottom-right quick launcher dock (Main + Voice Mentor shortcut)
+  // Inject journal IF / quartile / Sci-Hub / OA bar below article title
+  injectJournalMetricsBarAsync(paper.title, paper.journal, paper.doi, paper.cacheKey);
+
+  // 1. Floating bottom-right quick launcher dock (Translate + Voice Mentor + Main)
   if (!document.getElementById('pm-floating-dock')) {
     const dock = document.createElement('div');
     dock.id = 'pm-floating-dock';
     dock.setAttribute('data-paper-mentor-injected', 'true');
+
+    const transBtn = document.createElement('button');
+    transBtn.id = 'pm-floating-translate-btn';
+    transBtn.type = 'button';
+    transBtn.innerHTML = '<span>🌐 翻译网页</span>';
+    transBtn.title = '一键开启/关闭整页翻译（可在侧边栏切换 40+ 全球语言与双语/仅译文模式）';
+    transBtn.addEventListener('click', () => {
+      toggleFloatingPageTranslation();
+    });
 
     const voiceBtn = document.createElement('button');
     voiceBtn.id = 'pm-floating-voice-btn';
@@ -238,6 +267,7 @@ function enhancePageFiguresAndFloatingPill() {
       chrome.runtime.sendMessage({ type: 'OPEN_SIDE_PANEL' }).catch(() => {});
     });
 
+    dock.appendChild(transBtn);
     dock.appendChild(voiceBtn);
     dock.appendChild(pill);
     document.body.appendChild(dock);
@@ -312,14 +342,18 @@ function clearInlineParagraphAnnotations() {
   document.querySelectorAll('.pm-inline-mentor-card').forEach((el) => el.remove());
 }
 
+function flashElement(el: HTMLElement) {
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('pm-highlight-pulse', 'pm-locate-flash');
+  void el.offsetWidth; // trigger reflow
+  el.classList.add('pm-highlight-pulse', 'pm-locate-flash');
+  setTimeout(() => el.classList.remove('pm-highlight-pulse', 'pm-locate-flash'), 3600);
+}
+
 function scrollAndHighlightElement(selector: string): boolean {
   const el = document.querySelector(selector) as HTMLElement | null;
   if (!el) return false;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  el.classList.remove('pm-highlight-pulse');
-  void el.offsetWidth; // trigger reflow
-  el.classList.add('pm-highlight-pulse');
-  setTimeout(() => el.classList.remove('pm-highlight-pulse'), 3200);
+  flashElement(el);
   return true;
 }
 
@@ -455,15 +489,19 @@ function ensurePaperContextInitialized() {
   currentPaperParagraphs = paper.paragraphs;
 }
 
-async function createAndSaveHighlightFromPending(color: HighlightColor, openNoteEditor: boolean) {
-  if (!pendingSelectionRange) return;
+async function createAndSaveHighlightFromPending(
+  color: HighlightColor,
+  openNoteEditor: boolean,
+  initialNote = ''
+): Promise<PaperHighlightNote | null> {
+  if (!pendingSelectionRange) return null;
   ensurePaperContextInitialized();
-  if (!currentPaperCacheKey) return;
+  if (!currentPaperCacheKey) return null;
 
   const noteItem = serializeRangeToHighlight(pendingSelectionRange, document, {
     cacheKey: currentPaperCacheKey,
     color,
-    note: '',
+    note: initialNote,
     paragraphs: currentPaperParagraphs,
   });
 
@@ -471,7 +509,10 @@ async function createAndSaveHighlightFromPending(color: HighlightColor, openNote
   window.getSelection()?.removeAllRanges();
   hideSelectionToolbar();
 
-  if (!noteItem) return;
+  if (!noteItem) return null;
+
+  noteItem.sourceType = 'webpage';
+  noteItem.sourceUrl = location.href.split('#')[0];
 
   applyHighlightToDom(noteItem, document);
   currentAnnotations = await upsertPaperAnnotation(currentPaperCacheKey, noteItem);
@@ -484,6 +525,7 @@ async function createAndSaveHighlightFromPending(color: HighlightColor, openNote
       openHighlightEditorPopover(noteItem, markEl);
     }
   }
+  return noteItem;
 }
 
 function openHighlightEditorPopover(item: PaperHighlightNote, anchorEl: HTMLElement) {
@@ -576,13 +618,279 @@ function openHighlightEditorPopover(item: PaperHighlightNote, anchorEl: HTMLElem
   });
 }
 
+function closeTranslatePopover() {
+  document.getElementById('pm-translate-popover')?.remove();
+}
+
+async function requestTranslateSingle(text: string, targetLang: string): Promise<TranslateResult> {
+  const resp = await chrome.runtime.sendMessage({
+    type: 'TRANSLATE_TEXT',
+    text,
+    targetLang,
+  });
+  if (resp?.ok && resp.result) {
+    return resp.result as TranslateResult;
+  }
+  throw new Error(resp?.error || '翻译服务暂时不可用');
+}
+
+async function requestTranslateBatch(texts: string[], targetLang: string): Promise<string[]> {
+  const resp = await chrome.runtime.sendMessage({
+    type: 'TRANSLATE_BATCH',
+    texts,
+    targetLang,
+  });
+  if (resp?.ok && Array.isArray(resp.results)) {
+    return resp.results as string[];
+  }
+  throw new Error(resp?.error || '批量翻译失败');
+}
+
+function openTranslatePopover(sourceText: string, anchorRect: DOMRect) {
+  closeTranslatePopover();
+  hideSelectionToolbar();
+
+  const top = Math.min(window.innerHeight - 280, Math.max(12, anchorRect.bottom + 8));
+  const left = Math.min(window.innerWidth - 360, Math.max(12, anchorRect.left));
+
+  const pop = document.createElement('div');
+  pop.id = 'pm-translate-popover';
+  pop.setAttribute('data-paper-mentor-injected', 'true');
+  pop.style.top = `${top}px`;
+  pop.style.left = `${left}px`;
+
+  const optionsHtml = TRANSLATE_LANGUAGES.map(
+    (l) =>
+      `<option value="${escapeHtml(l.code)}" ${l.code === currentTranslateLang ? 'selected' : ''}>${escapeHtml(l.label)} (${escapeHtml(l.nativeName)})</option>`
+  ).join('');
+
+  pop.innerHTML = `
+    <div class="pm-tr-head">
+      <span class="pm-tr-title">🌐 划词翻译</span>
+      <select class="pm-tr-lang-select">${optionsHtml}</select>
+      <button type="button" class="pm-tr-close" title="关闭">✕</button>
+    </div>
+    <div class="pm-tr-source">${escapeHtml(sourceText.slice(0, 220))}${sourceText.length > 220 ? '…' : ''}</div>
+    <div class="pm-tr-result">⏳ 正在翻译...</div>
+    <div class="pm-tr-dict" style="display:none;"></div>
+    <div class="pm-tr-actions">
+      <button type="button" class="pm-ed-btn" data-tr-act="speak" title="朗读原文">🔊 朗读</button>
+      <button type="button" class="pm-ed-btn" data-tr-act="copy">📋 复制</button>
+      <button type="button" class="pm-ed-btn pm-ed-save" data-tr-act="note">📝 存入备注</button>
+      <span class="pm-tr-meta"></span>
+    </div>
+  `;
+
+  document.body.appendChild(pop);
+
+  const selectEl = pop.querySelector('.pm-tr-lang-select') as HTMLSelectElement;
+  const resultEl = pop.querySelector('.pm-tr-result') as HTMLElement;
+  const dictEl = pop.querySelector('.pm-tr-dict') as HTMLElement;
+  const metaEl = pop.querySelector('.pm-tr-meta') as HTMLElement;
+  let lastTranslated = '';
+
+  const runTranslate = async (lang: string) => {
+    resultEl.textContent = '⏳ 正在翻译...';
+    dictEl.style.display = 'none';
+    dictEl.innerHTML = '';
+    try {
+      const res = await requestTranslateSingle(sourceText, lang);
+      lastTranslated = res.translatedText;
+      resultEl.textContent = res.translatedText || '（无译文）';
+      const srcTag = res.detectedSourceLang ? `${res.detectedSourceLang} → ${lang}` : lang;
+      metaEl.textContent = `${srcTag} · ${res.engine === 'llm' ? 'AI' : 'Gtx'}`;
+      if (res.dictEntries && res.dictEntries.length > 0) {
+        dictEl.innerHTML = res.dictEntries
+          .map(
+            (d) =>
+              `<div class="pm-tr-dict-row"><span class="pm-tr-pos">${escapeHtml(d.pos)}</span>${escapeHtml(d.terms.join('；'))}</div>`
+          )
+          .join('');
+        dictEl.style.display = 'block';
+      }
+    } catch (err) {
+      resultEl.textContent = `❌ 翻译失败：${(err as Error).message || err}`;
+    }
+  };
+
+  pop.querySelector('.pm-tr-close')?.addEventListener('click', closeTranslatePopover);
+
+  selectEl.addEventListener('change', async () => {
+    currentTranslateLang = selectEl.value;
+    try {
+      const s = await loadSettings();
+      await saveSettings({ ...s, translateTargetLang: currentTranslateLang });
+    } catch {
+      // Ignore storage error
+    }
+    runTranslate(currentTranslateLang);
+  });
+
+  pop.querySelector('[data-tr-act="speak"]')?.addEventListener('click', () => {
+    if (typeof speechSynthesis !== 'undefined') {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(sourceText.slice(0, 300));
+      u.lang = 'en-US';
+      speechSynthesis.speak(u);
+    }
+  });
+
+  pop.querySelector('[data-tr-act="copy"]')?.addEventListener('click', async (e) => {
+    if (!lastTranslated) return;
+    try {
+      await navigator.clipboard.writeText(lastTranslated);
+      (e.target as HTMLElement).textContent = '✓ 已复制';
+      setTimeout(() => {
+        (e.target as HTMLElement).textContent = '📋 复制';
+      }, 1400);
+    } catch {
+      // Ignore clipboard failure
+    }
+  });
+
+  pop.querySelector('[data-tr-act="note"]')?.addEventListener('click', async () => {
+    if (pendingSelectionRange) {
+      await createAndSaveHighlightFromPending('blue', false, lastTranslated ? `[译] ${lastTranslated}` : '');
+    }
+    closeTranslatePopover();
+  });
+
+  runTranslate(currentTranslateLang);
+}
+
+function updateFloatingTranslateButtonUi() {
+  const btn = document.getElementById('pm-floating-translate-btn');
+  if (!btn) return;
+  const st = getPageTranslationState();
+  btn.classList.toggle('active', st.active);
+  btn.innerHTML = st.active
+    ? `<span>🌐 已译·${escapeHtml(getLanguageLabel(st.targetLang))}（点此还原）</span>`
+    : '<span>🌐 翻译网页</span>';
+}
+
+async function toggleFloatingPageTranslation(forceLang?: string, forceMode?: PageTranslateMode) {
+  const st = getPageTranslationState();
+  if (!forceLang && !forceMode && st.active) {
+    restorePageTranslation(document);
+    updateFloatingTranslateButtonUi();
+    return;
+  }
+  const targetLang = forceLang || currentTranslateLang || 'zh-CN';
+  const mode = forceMode || currentTranslateMode || 'bilingual';
+  currentTranslateLang = targetLang;
+  currentTranslateMode = mode;
+
+  const btn = document.getElementById('pm-floating-translate-btn');
+  if (btn) btn.innerHTML = '<span>⏳ 正在翻译网页...</span>';
+
+  try {
+    await applyPageTranslation(
+      document,
+      targetLang,
+      mode,
+      requestTranslateBatch,
+      (done, total) => {
+        if (btn) btn.innerHTML = `<span>⏳ 翻译中 ${done}/${total}...</span>`;
+      }
+    );
+  } catch {
+    // Keep non-fatal
+  }
+  updateFloatingTranslateButtonUi();
+}
+
+function renderJournalMetricsBar(metrics: JournalMetrics, fallbackDoi: string) {
+  const existing = document.getElementById('pm-journal-metrics-bar');
+  if (existing) existing.remove();
+
+  const h1 =
+    (document.querySelector('article h1, main h1, h1.c-article-title, h1') as HTMLElement | null);
+  if (!h1) return;
+
+  const bar = document.createElement('div');
+  bar.id = 'pm-journal-metrics-bar';
+  bar.setAttribute('data-paper-mentor-injected', 'true');
+
+  const doi = metrics.resolvedDoi || fallbackDoi || '';
+  const ifLabel =
+    metrics.impactFactor !== undefined
+      ? metrics.ifSource === 'openalex_2yr'
+        ? `2yr-IF ≈ ${metrics.impactFactor}`
+        : `IF ${metrics.impactFactor}`
+      : '';
+
+  const sciHubUrl = buildSciHubUrl(doi || location.href, currentSciHubMirror);
+
+  bar.innerHTML = `
+    <span style="font-weight:700;color:#0f766e;">📊 ${escapeHtml(metrics.journal)}</span>
+    ${ifLabel ? `<span class="pm-jm-badge pm-jm-if" title="来源: ${metrics.ifSource === 'easyscholar' ? 'EasyScholar 官方' : metrics.ifSource === 'curated_jcr' ? 'JCR 参考值' : 'OpenAlex 2年均引'}">${escapeHtml(ifLabel)}</span>` : ''}
+    ${metrics.jcrQuartile ? `<span class="pm-jm-badge pm-jm-q">JCR ${escapeHtml(metrics.jcrQuartile)}</span>` : ''}
+    ${metrics.casQuartile ? `<span class="pm-jm-badge pm-jm-cas">${escapeHtml(metrics.casQuartile)}</span>` : ''}
+    ${metrics.hIndex ? `<span class="pm-jm-badge pm-jm-cite">h-index ${metrics.hIndex}</span>` : ''}
+    ${typeof metrics.citedByCount === 'number' ? `<span class="pm-jm-badge pm-jm-cite">被引 ${metrics.citedByCount}</span>` : ''}
+    <span class="pm-jm-spacer"></span>
+    ${metrics.oaPdfUrl ? `<button type="button" class="pm-jm-btn pm-jm-oa" data-jm-oa="1" title="在 PaperMentor PDF 阅读器中打开官方免费 PDF（支持批注和定位）">🟢 免费OA PDF</button>` : ''}
+    <a class="pm-jm-btn pm-jm-scihub" href="${escapeHtml(sciHubUrl)}" target="_blank" rel="noopener" title="新标签页打开 Sci-Hub 下载该文献">🔓 Sci-Hub 下载</a>
+    <button type="button" class="pm-jm-close" title="隐藏指标栏">✕</button>
+  `;
+
+  bar.querySelector('[data-jm-oa="1"]')?.addEventListener('click', () => {
+    if (!metrics.oaPdfUrl) return;
+    chrome.runtime
+      .sendMessage({
+        type: 'OPEN_PDF_VIEWER',
+        src: metrics.oaPdfUrl,
+        paperKey: currentPaperCacheKey,
+        title: h1.textContent?.trim() || 'OA PDF',
+      })
+      .catch(() => {
+        window.open(metrics.oaPdfUrl, '_blank', 'noopener');
+      });
+  });
+
+  bar.querySelector('.pm-jm-close')?.addEventListener('click', () => bar.remove());
+  h1.insertAdjacentElement('afterend', bar);
+}
+
+async function injectJournalMetricsBarAsync(
+  title: string,
+  journal: string,
+  doi: string,
+  cacheKey: string
+) {
+  if (!cacheKey || cacheKey === lastMetricsBarKey) return;
+  lastMetricsBarKey = cacheKey;
+  try {
+    const s = await loadSettings();
+    if (s.sciHubMirror) currentSciHubMirror = s.sciHubMirror;
+    if (s.translateTargetLang) currentTranslateLang = s.translateTargetLang;
+    if (s.translateMode) currentTranslateMode = s.translateMode;
+  } catch {
+    // Use defaults
+  }
+
+  try {
+    const resp = await chrome.runtime.sendMessage({
+      type: 'FETCH_JOURNAL_METRICS',
+      journal,
+      doi,
+      title,
+    });
+    if (resp?.ok && resp.metrics) {
+      renderJournalMetricsBar(resp.metrics as JournalMetrics, doi);
+    }
+  } catch {
+    // Silent non-fatal
+  }
+}
+
 function showSelectionToolbar(range: Range) {
   hideSelectionToolbar();
   const rect = range.getBoundingClientRect();
   if (!rect || (rect.width === 0 && rect.height === 0)) return;
 
   const top = Math.max(8, rect.top - 46);
-  const left = Math.min(window.innerWidth - 270, Math.max(10, rect.left + rect.width / 2 - 125));
+  const left = Math.min(window.innerWidth - 335, Math.max(10, rect.left + rect.width / 2 - 165));
 
   const bar = document.createElement('div');
   bar.id = 'pm-selection-toolbar';
@@ -596,6 +904,7 @@ function showSelectionToolbar(range: Range) {
     <button type="button" class="pm-sel-color" data-hl-color="blue" title="蓝色高亮（机制/术语）">🔵</button>
     <button type="button" class="pm-sel-color" data-hl-color="pink" title="粉色高亮（疑问/启发）">🩷</button>
     <span class="pm-sel-sep"></span>
+    <button type="button" class="pm-sel-action pm-sel-trans" data-hl-act="translate">🌐 翻译</button>
     <button type="button" class="pm-sel-action" data-hl-act="note">📝 备注</button>
     <button type="button" class="pm-sel-action pm-sel-ask" data-hl-act="ask">🎙️ 问导师</button>
   `;
@@ -611,6 +920,15 @@ function showSelectionToolbar(range: Range) {
       const color = (btn.getAttribute('data-hl-color') as HighlightColor) || 'yellow';
       createAndSaveHighlightFromPending(color, false);
     });
+  });
+
+  bar.querySelector('[data-hl-act="translate"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const txt = pendingSelectionRange?.toString().trim() || '';
+    const r = pendingSelectionRange?.getBoundingClientRect() || rect;
+    if (txt) {
+      openTranslatePopover(txt, r);
+    }
   });
 
   bar.querySelector('[data-hl-act="note"]')?.addEventListener('click', (e) => {
@@ -673,6 +991,9 @@ function setupHighlightInteractions() {
     }
     if (!target?.closest('#pm-highlight-editor') && !target?.closest('.pm-user-highlight') && !target?.closest('.pm-hl-note-pill')) {
       closeHighlightEditor();
+    }
+    if (!target?.closest('#pm-translate-popover') && !target?.closest('[data-hl-act="translate"]')) {
+      closeTranslatePopover();
     }
   });
 
@@ -759,11 +1080,67 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === 'SCROLL_TO_HIGHLIGHT') {
-    const found = scrollAndHighlightElement(
-      `mark.pm-user-highlight[data-hl-id="${CSS.escape(message.highlightId)}"]`
-    );
-    sendResponse({ ok: found });
+  if (message?.type === 'LOCATE_HIGHLIGHT' || message?.type === 'SCROLL_TO_HIGHLIGHT') {
+    const query: LocateHighlightQuery = {
+      highlightId: message.highlightId,
+      exact: message.exact,
+      prefix: message.prefix,
+      suffix: message.suffix,
+      paragraphId: message.paragraphId,
+      startOffset: message.startOffset,
+      endOffset: message.endOffset,
+    };
+
+    (async () => {
+      ensurePaperContextInitialized();
+      let res = locateHighlightInDom(document, query);
+      if (!res.element && currentPaperCacheKey) {
+        await syncHighlightsOnPage(currentPaperCacheKey);
+        res = locateHighlightInDom(document, query);
+      }
+      if (!res.element) {
+        // Re-tag DOM paragraphs in case SPA rerendered content
+        try {
+          const fresh = extractPaperFromDocument(document, location.href);
+          currentPaperParagraphs = fresh.paragraphs;
+          if (currentPaperCacheKey) {
+            restoreAllHighlightsToDom(currentAnnotations, document);
+          }
+        } catch {
+          // Ignore re-tag error
+        }
+        res = locateHighlightInDom(document, query);
+      }
+      if (res.element) {
+        flashElement(res.element);
+        sendResponse({ ok: true, method: res.method });
+      } else {
+        sendResponse({ ok: false, method: 'none' });
+      }
+    })();
+    return true;
+  }
+
+  if (message?.type === 'TRANSLATE_PAGE') {
+    toggleFloatingPageTranslation(message.targetLang, message.mode)
+      .then(() => {
+        sendResponse({ ok: true, state: getPageTranslationState() });
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, error: String(err) });
+      });
+    return true;
+  }
+
+  if (message?.type === 'RESTORE_PAGE') {
+    const st = restorePageTranslation(document);
+    updateFloatingTranslateButtonUi();
+    sendResponse({ ok: true, state: st });
+    return true;
+  }
+
+  if (message?.type === 'GET_TRANSLATE_STATE') {
+    sendResponse({ ok: true, state: getPageTranslationState() });
     return true;
   }
 
@@ -783,17 +1160,31 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message?.type === 'SCROLL_TO_PARAGRAPH') {
-    const found = scrollAndHighlightElement(
-      `[data-paper-mentor-pid="${CSS.escape(message.paragraphId)}"]`
-    );
+    const sel = `[data-paper-mentor-pid="${CSS.escape(message.paragraphId)}"]`;
+    let found = scrollAndHighlightElement(sel);
+    if (!found) {
+      try {
+        extractPaperFromDocument(document, location.href);
+        found = scrollAndHighlightElement(sel);
+      } catch {
+        // Ignore
+      }
+    }
     sendResponse({ ok: found });
     return true;
   }
 
   if (message?.type === 'SCROLL_TO_FIGURE') {
-    const found = scrollAndHighlightElement(
-      `[data-paper-mentor-fid="${CSS.escape(message.figureId)}"]`
-    );
+    const sel = `[data-paper-mentor-fid="${CSS.escape(message.figureId)}"]`;
+    let found = scrollAndHighlightElement(sel);
+    if (!found) {
+      try {
+        extractPaperFromDocument(document, location.href);
+        found = scrollAndHighlightElement(sel);
+      } catch {
+        // Ignore
+      }
+    }
     sendResponse({ ok: found });
     return true;
   }

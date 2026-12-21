@@ -700,7 +700,170 @@ try {
   fs.rmSync(tmpPptPath, { force: true });
 }
 
-console.log('\nALL v0.4 PARSER, LITERATURE, DIAGRAM, PPTX & NOTES TESTS PASSED!');
+console.log('\n=== v0.4 Locate Fallback, Page Translate, 42-Lang Translate, IF/Sci-Hub & Citation Graph Tests ===');
+const tmpTrPath = path.resolve('scripts/.tmp-translate.mjs');
+const tmpPgTrPath = path.resolve('scripts/.tmp-pagetrans.mjs');
+const tmpHlPath = path.resolve('scripts/.tmp-highlighter.mjs');
+const tmpMetricsPath = path.resolve('scripts/.tmp-metrics.mjs');
+const tmpCgPath = path.resolve('scripts/.tmp-cgraph.mjs');
 
+for (const [entry, out] of [
+  ['src/lib/translate.ts', tmpTrPath],
+  ['src/content/pageTranslator.ts', tmpPgTrPath],
+  ['src/content/highlighter.ts', tmpHlPath],
+  ['src/lib/metrics.ts', tmpMetricsPath],
+  ['src/lib/citationGraph.ts', tmpCgPath],
+]) {
+  await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    outfile: out,
+    format: 'esm',
+    platform: 'node',
+    packages: 'external',
+    target: ['node22'],
+  });
+}
 
+try {
+  // 1. Translation languages & response parsers
+  const { TRANSLATE_LANGUAGES, parseGoogleSingleResponse, parseGoogleBatchResponse } = await import(
+    pathToFileURL(tmpTrPath).href
+  );
+  if (TRANSLATE_LANGUAGES.length < 40) {
+    throw new Error(`Expected >= 40 translation languages, got ${TRANSLATE_LANGUAGES.length}`);
+  }
+  const singleRes = parseGoogleSingleResponse([
+    [
+      ['绑定', 'bind'],
+      ['蛋白', ' protein'],
+    ],
+    [['verb', ['结合', '连接', '约束']]],
+    'en',
+  ]);
+  if (singleRes.translatedText !== '绑定蛋白' || singleRes.detectedSourceLang !== 'en' || !singleRes.dictEntries?.length) {
+    throw new Error(`Unexpected parseGoogleSingleResponse result: ${JSON.stringify(singleRes)}`);
+  }
+  const batchRes = parseGoogleBatchResponse(
+    [
+      ['你好世界', 'en'],
+      ['牛磺酸转运蛋白', 'en'],
+    ],
+    2
+  );
+  if (batchRes[0] !== '你好世界' || batchRes[1] !== '牛磺酸转运蛋白') {
+    throw new Error(`Unexpected parseGoogleBatchResponse result: ${JSON.stringify(batchRes)}`);
+  }
+  console.log(`Translate tests passed: ${TRANSLATE_LANGUAGES.length} languages, single+dict & batch parsers OK`);
 
+  // 2. Lossless page translator (bilingual + replace) in JSDOM
+  const { applyPageTranslation, restorePageTranslation, getPageTranslationState } = await import(
+    pathToFileURL(tmpPgTrPath).href
+  );
+  const domTr = new JSDOM(`
+    <html><body><article>
+      <h1>Taurine Transporter Structure</h1>
+      <p data-paper-mentor-pid="p1">We resolved the <mark class="pm-user-highlight pm-hl-yellow" data-hl-id="h1">cryo-EM structure</mark> of TauT.</p>
+      <pre><code>const x = 1;</code></pre>
+    </article></body></html>
+  `);
+  const docTr = domTr.window.document;
+  const origParaHtml = docTr.querySelector('p').innerHTML;
+  const mockBatch = async (texts, lang) => texts.map((t) => `[${lang}] ${t}`);
+
+  await applyPageTranslation(docTr, 'zh-CN', 'bilingual', mockBatch);
+  if (!getPageTranslationState().active || docTr.querySelectorAll('.pm-trans-block').length !== 2) {
+    throw new Error('Bilingual mode should insert 2 .pm-trans-block elements (skipping <pre><code>)');
+  }
+  if (!docTr.querySelector('mark.pm-user-highlight[data-hl-id="h1"]')) {
+    throw new Error('Bilingual mode must preserve existing user highlight <mark>');
+  }
+  restorePageTranslation(docTr);
+  if (docTr.querySelectorAll('.pm-trans-block').length !== 0 || getPageTranslationState().active) {
+    throw new Error('Restore after bilingual mode failed');
+  }
+
+  await applyPageTranslation(docTr, 'ja', 'replace', mockBatch);
+  if (!docTr.querySelector('p').textContent.startsWith('[ja]')) {
+    throw new Error('Replace mode should replace text content with translated text');
+  }
+  restorePageTranslation(docTr);
+  if (docTr.querySelector('p').innerHTML !== origParaHtml) {
+    throw new Error('Restore after replace mode did not restore exact original HTML including <mark>');
+  }
+  console.log('Page translator JSDOM tests passed: bilingual + replace lossless restore OK');
+
+  // 3. locateHighlightInDom text-quote fallback (without <mark>)
+  const { locateHighlightInDom } = await import(pathToFileURL(tmpHlPath).href);
+  const domLoc = new JSDOM(`
+    <html><body><article>
+      <p data-paper-mentor-pid="p-intro">Background context about transporters.</p>
+      <p data-paper-mentor-pid="p-res">These findings reveal a conserved substrate-binding pocket in TauT across mammals.</p>
+    </article></body></html>
+  `);
+  const locRes = locateHighlightInDom(domLoc.window.document, {
+    highlightId: 'missing-id',
+    exact: 'conserved substrate-binding pocket',
+    prefix: 'findings reveal a ',
+    suffix: ' in TauT',
+    paragraphId: 'p-res',
+  });
+  if (!locRes.element || locRes.method !== 'text_quote' || !locRes.element.textContent.includes('TauT')) {
+    throw new Error(`Expected text_quote locate hit on p-res, got ${JSON.stringify(locRes.method)}`);
+  }
+  console.log('locateHighlightInDom fallback test passed: method =', locRes.method);
+
+  // 4. Curated Journal IF lookup & Sci-Hub URL builder
+  const { lookupCuratedJournal, buildSciHubUrl, SCI_HUB_MIRRORS } = await import(
+    pathToFileURL(tmpMetricsPath).href
+  );
+  const natCom = lookupCuratedJournal('Nature Communications');
+  if (!natCom || natCom.jcr !== 'Q1' || natCom.if <= 10) {
+    throw new Error(`Expected Nature Communications Q1 IF > 10, got ${JSON.stringify(natCom)}`);
+  }
+  const sciUrl = buildSciHubUrl('https://doi.org/10.1038/s41467-026-69375-3', 'https://sci-hub.se/');
+  if (sciUrl !== 'https://sci-hub.se/10.1038/s41467-026-69375-3' || SCI_HUB_MIRRORS.length < 3) {
+    throw new Error(`Unexpected Sci-Hub URL: ${sciUrl}`);
+  }
+  console.log(`Metrics & Sci-Hub tests passed: Nat Commun IF=${natCom.if} (${natCom.jcr}/${natCom.cas}), url=${sciUrl}`);
+
+  // 5. Citation neural graph layout math
+  const { computeNeuralGraphLayout } = await import(pathToFileURL(tmpCgPath).href);
+  const mockGraph = {
+    centerId: 'W0',
+    nodes: [
+      { id: 'W0', title: 'Center Paper', url: 'https://doi.org/10.1/0', citedByCount: 12, role: 'center' },
+      { id: 'R1', title: 'Ref 1', year: '2021', url: 'https://doi.org/10.1/r1', citedByCount: 450, role: 'reference' },
+      { id: 'R2', title: 'Ref 2', year: '2020', url: 'https://doi.org/10.1/r2', citedByCount: 80, role: 'reference' },
+      { id: 'C1', title: 'Cite 1', year: '2026', url: 'https://doi.org/10.1/c1', citedByCount: 3, role: 'citation' },
+    ],
+    edges: [
+      { source: 'W0', target: 'R1' },
+      { source: 'W0', target: 'R2' },
+      { source: 'C1', target: 'W0' },
+      { source: 'R1', target: 'R2' },
+    ],
+    totalReferences: 2,
+    totalCitations: 1,
+    sourcesUsed: ['OpenAlex'],
+    fetchedAt: Date.now(),
+  };
+  const layout = computeNeuralGraphLayout(mockGraph, 760, 440);
+  if (layout.nodes.length !== 4 || layout.edges.length !== 4) {
+    throw new Error(`Unexpected layout counts: ${layout.nodes.length}/${layout.edges.length}`);
+  }
+  for (const n of layout.nodes) {
+    if (!Number.isFinite(n.x) || !Number.isFinite(n.y) || n.x < 0 || n.x > 760 || n.y < 0 || n.y > 440) {
+      throw new Error(`Out-of-bounds node layout: ${JSON.stringify(n)}`);
+    }
+  }
+  console.log('Citation neural graph layout test passed: 4 nodes, 4 edges (incl. cross-citation)');
+} finally {
+  fs.rmSync(tmpTrPath, { force: true });
+  fs.rmSync(tmpPgTrPath, { force: true });
+  fs.rmSync(tmpHlPath, { force: true });
+  fs.rmSync(tmpMetricsPath, { force: true });
+  fs.rmSync(tmpCgPath, { force: true });
+}
+
+console.log('\nALL v0.4 COMPLETE TESTS (PPTX, LOCATE, PDF, TRANSLATE, IF, SCI-HUB, CITATION GRAPH) PASSED!');

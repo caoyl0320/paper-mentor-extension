@@ -3,7 +3,7 @@
   "name": "PaperMentor 研读导师 v0.4 · 智能学术PPT与机制图全能版",
   "short_name": "PaperMentor v0.4",
   "version": "0.4.0",
-  "description": "在线看英文顶刊论文极限消化：一键生成高级学术PPT（含逐页演讲备注、全主图/核心附图亮点、PubMed关联背景文献综述与BioRender风机制卡通图）并导出.pptx，兼备划线笔记、审稿附件解析与语音导师。",
+  "description": "在线顶刊论文极限消化：智能学术PPT生成与.pptx导出、精准跨标签页定位、内置PDF阅读器批注、42语种划词与整页双语翻译、期刊影响因子/分区自动显示、Sci-Hub/OA一键下载、自定义文件夹收藏夹与文献引文关联网络。",
   "permissions": [
     "sidePanel",
     "storage",
@@ -41,6 +41,12 @@
       "js": ["content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["pdf-viewer.html", "pdf-viewer.css", "pdfviewer.js", "pdf.worker.mjs"],
+      "matches": ["<all_urls>"]
     }
   ]
 }

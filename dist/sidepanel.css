@@ -171,13 +171,13 @@ body {
 }
 
 .tab-btn {
-  flex: 1 1 22%;
-  padding: 5px 4px;
+  flex: 1 1 18%;
+  padding: 5px 2px;
   border: 1px solid #e2e8f0;
   border-radius: 7px;
   background: #f8fafc;
   color: var(--text-sub);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -1613,3 +1613,304 @@ body {
   padding: 3px 8px;
   font-size: 11px;
 }
+
+/* ==================== v0.4: IF Badge, Quick Toolbar & Native PDF Banner ==================== */
+.badge-if {
+  background: #0f766e;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.native-pdf-banner {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  font-size: 11.5px;
+  color: #92400e;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.quick-tool-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.qt-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.qt-btn:hover {
+  background: #f1f5f9;
+}
+
+.qt-btn.bookmarked {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #b45309;
+}
+
+.qt-scihub {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.qt-oa {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.qt-trans {
+  border-color: #0284c7;
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
+.qt-trans.active {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.qt-sep {
+  width: 1px;
+  height: 14px;
+  background: #cbd5e1;
+  margin: 0 2px;
+}
+
+.qt-select {
+  padding: 2px 4px;
+  border-radius: 5px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 11px;
+  max-width: 108px;
+}
+
+.qt-select.qt-mode {
+  max-width: 54px;
+}
+
+/* ==================== v0.4: Citation Neural Graph ==================== */
+.cg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cg-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+  font-size: 11px;
+  color: #475569;
+  flex-wrap: wrap;
+}
+
+.cg-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cg-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.dot-ref { background: #2563eb; }
+.dot-center { background: #0f766e; }
+.dot-cite { background: #f59e0b; }
+
+.cg-zoom-btns {
+  margin-left: auto;
+  display: flex;
+  gap: 3px;
+}
+
+.cg-stage {
+  position: relative;
+  width: 100%;
+  min-height: 330px;
+  background: radial-gradient(circle at center, #f8fafc 0%, #e2e8f0 100%);
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+}
+
+.cg-stage:active {
+  cursor: grabbing;
+}
+
+.cg-stage svg {
+  display: block;
+  width: 100%;
+  height: 340px;
+}
+
+.cg-node {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.cg-node circle {
+  transition: stroke-width 0.15s ease;
+}
+
+.cg-node:hover circle,
+.cg-node.selected circle {
+  stroke: #0f172a;
+  stroke-width: 2.5px;
+}
+
+.cg-tooltip {
+  position: absolute;
+  pointer-events: none;
+  max-width: 240px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 11px;
+  line-height: 1.4;
+  z-index: 20;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+.cg-detail-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #0d9488;
+  font-size: 12px;
+}
+
+.cg-detail-title {
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #0f172a;
+  margin-bottom: 4px;
+  line-height: 1.4;
+}
+
+.cg-detail-meta {
+  font-size: 11px;
+  color: #475569;
+  margin-bottom: 8px;
+}
+
+.cg-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cg-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.cg-list-item {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* ==================== v0.4: Bookmark Custom Folders ==================== */
+.bm-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.bm-papers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bm-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #f59e0b;
+  border-radius: 9px;
+  padding: 9px 11px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.bm-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.bm-card-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.4;
+  margin-bottom: 6px;
+}
+
+.bm-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.bm-folder-select {
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid #cbd5e1;
+  font-size: 11px;
+  background: #f8fafc;
+  max-width: 115px;
+}
+
+.ann-pdf-badge {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
