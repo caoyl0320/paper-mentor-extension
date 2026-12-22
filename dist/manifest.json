@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "PaperMentor 研读导师 · AI 论文极限消化助手",
-  "short_name": "PaperMentor",
-  "version": "0.1.0",
-  "description": "在线看英文期刊论文一键深度消化：全局骨架拆解、逐段导师大白话带读、高清 Figure 原图提取与逐子图精讲、组会汇报提纲与 Markdown 导出。",
+  "name": "PaperMentor 研读导师 v0.7 · Zotero直连与苏格拉底批判研读工作台",
+  "short_name": "PaperMentor v0.7",
+  "version": "0.7.0",
+  "description": "科研全闭环精读工作台：Zotero桌面客户端一键直连入库与多模块子笔记、EndNote原生.enw导出、问导师新增苏格拉底批判思考与答辩预案、图表解析锁图分栏独立滚动、PPT全套口述讲稿导出、全学科期刊适配与免Key 3篇试用。",
   "permissions": [
     "sidePanel",
     "storage",
+    "unlimitedStorage",
     "activeTab",
     "scripting",
     "tabs"
@@ -41,6 +42,12 @@
       "js": ["content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["pdf-viewer.html", "pdf-viewer.css", "pdfviewer.js", "pdf.worker.mjs"],
+      "matches": ["<all_urls>"]
     }
   ]
 }
