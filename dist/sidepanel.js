@@ -64628,6 +64628,365 @@ var TRANSLATE_LANGUAGES = [
   { code: "sr", label: "塞尔维亚语", nativeName: "Српски" },
   { code: "ca", label: "加泰罗尼亚语", nativeName: "Català" }
 ];
+function getLanguageLabel(code) {
+  const found = TRANSLATE_LANGUAGES.find((l) => l.code === code);
+  return found ? `${found.label}` : code;
+}
+var singleCache = /* @__PURE__ */ new Map();
+var MAX_CACHE_ENTRIES = 600;
+function setCache(key, val) {
+  if (singleCache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = singleCache.keys().next().value;
+    if (firstKey) singleCache.delete(firstKey);
+  }
+  singleCache.set(key, val);
+}
+function parseGoogleSingleResponse(data) {
+  if (!Array.isArray(data)) {
+    throw new Error("Invalid Google translate single response");
+  }
+  const sentenceParts = Array.isArray(data[0]) ? data[0] : [];
+  const translatedChunks = [];
+  for (const part of sentenceParts) {
+    if (Array.isArray(part) && typeof part[0] === "string") {
+      translatedChunks.push(part[0]);
+    }
+  }
+  const translatedText = translatedChunks.join("").trim();
+  const detectedSourceLang = typeof data[2] === "string" ? data[2] : void 0;
+  const dictEntries = [];
+  if (Array.isArray(data[1])) {
+    for (const block of data[1]) {
+      if (Array.isArray(block) && typeof block[0] === "string" && Array.isArray(block[1])) {
+        const terms = block[1].filter((t) => typeof t === "string").slice(0, 6);
+        if (terms.length > 0) {
+          dictEntries.push({ pos: block[0], terms });
+        }
+      }
+    }
+  }
+  return {
+    translatedText,
+    detectedSourceLang,
+    dictEntries: dictEntries.length > 0 ? dictEntries : void 0,
+    engine: "google"
+  };
+}
+function parseGoogleBatchResponse(data, expectedCount) {
+  if (!Array.isArray(data)) {
+    throw new Error("Invalid Google translate batch response");
+  }
+  if (expectedCount === 1 && data.length > 0 && typeof data[0] === "string") {
+    return [data[0]];
+  }
+  const out = [];
+  for (const item of data) {
+    if (typeof item === "string") {
+      out.push(item);
+    } else if (Array.isArray(item) && typeof item[0] === "string") {
+      out.push(item[0]);
+    } else {
+      out.push("");
+    }
+  }
+  if (out.length !== expectedCount) {
+    throw new Error(`Batch length mismatch: expected ${expectedCount}, got ${out.length}`);
+  }
+  return out;
+}
+async function fetchGoogleSingle(text, targetLang) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd`;
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+    body: `q=${encodeURIComponent(text)}`
+  });
+  if (!resp.ok) {
+    throw new Error(`Google translate HTTP ${resp.status}`);
+  }
+  const data = await resp.json();
+  return parseGoogleSingleResponse(data);
+}
+async function fetchGoogleBatchChunk(texts, targetLang) {
+  const params = new URLSearchParams();
+  params.set("client", "gtx");
+  params.set("sl", "auto");
+  params.set("tl", targetLang);
+  for (const t of texts) {
+    params.append("q", t);
+  }
+  const url = `https://translate.googleapis.com/translate_a/t?${params.toString()}`;
+  let resp;
+  if (url.length <= 3600) {
+    resp = await fetch(url, { method: "GET" });
+  } else {
+    const bodyParams = new URLSearchParams();
+    for (const t of texts) bodyParams.append("q", t);
+    resp = await fetch(
+      `https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: bodyParams.toString()
+      }
+    );
+  }
+  if (!resp.ok) {
+    throw new Error(`Google batch HTTP ${resp.status}`);
+  }
+  const data = await resp.json();
+  return parseGoogleBatchResponse(data, texts.length);
+}
+async function translateViaLlm(text, targetLang, settings) {
+  const langName = getLanguageLabel(targetLang);
+  const translated = await streamLlmCompletion({
+    settings,
+    temperature: 0.1,
+    messages: [
+      {
+        role: "system",
+        content: `你是一位专业学术翻译专家。请将用户提供的文本精准、自然地翻译为${langName}（${targetLang}）。只输出译文，不要加任何解释或引号。`
+      },
+      { role: "user", content: text }
+    ]
+  });
+  return {
+    translatedText: translated.trim(),
+    engine: "llm"
+  };
+}
+async function translateSingleText(text, targetLang, settings) {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { translatedText: "", engine: "google" };
+  }
+  const cacheKey = `${targetLang}::${trimmed}`;
+  const cached = singleCache.get(cacheKey);
+  if (cached) return cached;
+  try {
+    const res = await fetchGoogleSingle(trimmed, targetLang);
+    if (res.translatedText) {
+      setCache(cacheKey, res);
+      return res;
+    }
+    throw new Error("Empty Google translation");
+  } catch (err) {
+    const canUseLlm = Boolean(settings?.apiKey?.trim()) || settings?.authMode === "hosted_trial" && Boolean(settings?.hostedProxyUrl?.trim());
+    if (canUseLlm && settings) {
+      const llmRes = await translateViaLlm(trimmed, targetLang, settings);
+      setCache(cacheKey, llmRes);
+      return llmRes;
+    }
+    throw err;
+  }
+}
+async function translateBatchTexts(texts, targetLang, settings) {
+  if (texts.length === 0) return [];
+  const results = new Array(texts.length).fill("");
+  const pendingIndices = [];
+  for (let i = 0; i < texts.length; i++) {
+    const t = texts[i].trim();
+    if (!t) {
+      results[i] = "";
+      continue;
+    }
+    const cached = singleCache.get(`${targetLang}::${t}`);
+    if (cached) {
+      results[i] = cached.translatedText;
+    } else {
+      pendingIndices.push(i);
+    }
+  }
+  let cursor = 0;
+  while (cursor < pendingIndices.length) {
+    const chunkIdx = [];
+    const chunkTexts = [];
+    let charCount = 0;
+    while (cursor < pendingIndices.length && chunkIdx.length < 16) {
+      const idx = pendingIndices[cursor];
+      const txt = texts[idx].trim().slice(0, 1600);
+      if (chunkIdx.length > 0 && charCount + txt.length > 2600) break;
+      chunkIdx.push(idx);
+      chunkTexts.push(txt);
+      charCount += txt.length;
+      cursor++;
+    }
+    try {
+      const translatedChunk = await fetchGoogleBatchChunk(chunkTexts, targetLang);
+      for (let j = 0; j < chunkIdx.length; j++) {
+        const idx = chunkIdx[j];
+        const out = translatedChunk[j] || chunkTexts[j];
+        results[idx] = out;
+        setCache(`${targetLang}::${texts[idx].trim()}`, {
+          translatedText: out,
+          engine: "google"
+        });
+      }
+    } catch {
+      for (let j = 0; j < chunkIdx.length; j++) {
+        const idx = chunkIdx[j];
+        try {
+          const single = await translateSingleText(chunkTexts[j], targetLang, settings);
+          results[idx] = single.translatedText;
+        } catch {
+          results[idx] = texts[idx];
+        }
+      }
+    }
+  }
+  return results;
+}
+
+// src/lib/references.ts
+function buildReferenceExternalUrl(ref) {
+  const rawUrl = (ref.url || "").trim();
+  if (/^https?:\/\//i.test(rawUrl)) {
+    return rawUrl;
+  }
+  const doi = (ref.doi || "").trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "");
+  if (doi && /^10\.\d{4,9}\//i.test(doi)) {
+    return `https://doi.org/${doi}`;
+  }
+  const pmid = (ref.pmid || "").trim().replace(/\D+/g, "");
+  if (pmid) {
+    return `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`;
+  }
+  const q = (ref.title || ref.rawText || "").trim().slice(0, 120);
+  return `https://scholar.google.com/scholar?q=${encodeURIComponent(q)}`;
+}
+function reconstructOpenAlexAbstract(invertedIndex) {
+  if (!invertedIndex || typeof invertedIndex !== "object") return "";
+  const slots = [];
+  for (const [word, positions] of Object.entries(invertedIndex)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (typeof pos === "number" && Number.isFinite(pos) && pos >= 0) {
+        slots.push({ pos, word });
+      }
+    }
+  }
+  if (slots.length === 0) return "";
+  slots.sort((a, b) => a.pos - b.pos);
+  return slots.map((s) => s.word).join(" ").replace(/\s+/g, " ").trim();
+}
+function findCitingSentencesInPaper(paper, refIndex, maxSentences = 3) {
+  if (!Number.isFinite(refIndex) || refIndex <= 0) return [];
+  const n = String(Math.floor(refIndex));
+  const bracketRe = new RegExp(`\\[[^\\]]*\\b${n}\\b[^\\]]*\\]`);
+  const parenRe = new RegExp(`\\(\\s*(?:ref\\.?\\s*)?${n}(?:\\s*[,–-]\\s*\\d+)*\\s*\\)`, "i");
+  const natureSuperscriptRe = new RegExp(
+    `(?:[a-zA-Z\\)\\]]|et\\s+al\\.)(?:\\d+[,–-])*${n}(?:[,–-]\\d+)*(?=[.,;:\\s]|$)`
+  );
+  const hits = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const para of paper.paragraphs || []) {
+    if (para.sectionCategory === "methods") continue;
+    const text = para.text || "";
+    const sentences = text.split(/(?<=[.?!])\s+/);
+    for (const rawSentence of sentences) {
+      const s = rawSentence.trim();
+      if (s.length < 25) continue;
+      if (bracketRe.test(s) || parenRe.test(s) || natureSuperscriptRe.test(s)) {
+        const key = s.slice(0, 80);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        hits.push(`[P${para.index} · ${para.sectionTitle}] ${s.slice(0, 320)}`);
+        if (hits.length >= maxSentences) return hits;
+      }
+    }
+  }
+  return hits;
+}
+function stripXmlTags(raw) {
+  return raw.replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+}
+async function fetchReferenceRealAbstract(ref) {
+  const cleanDoi2 = (ref.doi || "").trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "");
+  try {
+    let oaData = null;
+    if (cleanDoi2) {
+      const resp = await fetch(
+        `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(cleanDoi2)}`,
+        { headers: { Accept: "application/json" } }
+      );
+      if (resp.ok) {
+        oaData = await resp.json();
+      }
+    } else if (ref.title && ref.title.length >= 12) {
+      const resp = await fetch(
+        `https://api.openalex.org/works?search=${encodeURIComponent(ref.title.slice(0, 140))}&per-page=1`,
+        { headers: { Accept: "application/json" } }
+      );
+      if (resp.ok) {
+        const listJson = await resp.json();
+        oaData = listJson?.results?.[0] || null;
+      }
+    }
+    if (oaData) {
+      const abstract = reconstructOpenAlexAbstract(
+        oaData.abstract_inverted_index
+      );
+      const citedByCount = typeof oaData.cited_by_count === "number" ? oaData.cited_by_count : void 0;
+      const resolvedUrl = typeof oaData.doi === "string" && oaData.doi.startsWith("http") ? oaData.doi : void 0;
+      if (abstract) {
+        return { abstract, citedByCount, source: "OpenAlex", resolvedUrl };
+      }
+      if (ref.pmid) {
+        const pm = await fetchPubMedAbstractByPmid(ref.pmid);
+        if (pm) {
+          return { abstract: pm, citedByCount, source: "PubMed", resolvedUrl };
+        }
+      }
+      return { abstract: "", citedByCount, source: "Context", resolvedUrl };
+    }
+  } catch {
+  }
+  if (ref.pmid) {
+    const pm = await fetchPubMedAbstractByPmid(ref.pmid);
+    if (pm) {
+      return { abstract: pm, source: "PubMed" };
+    }
+  }
+  return { abstract: "", source: "Context" };
+}
+async function fetchPubMedAbstractByPmid(pmid) {
+  const cleanPmid = pmid.trim().replace(/\D+/g, "");
+  if (!cleanPmid) return "";
+  try {
+    const resp = await fetch(
+      `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=${cleanPmid}&retmode=xml`
+    );
+    if (!resp.ok) return "";
+    const xml = await resp.text();
+    const matches = Array.from(xml.matchAll(/<AbstractText[^>]*>([\s\S]*?)<\/AbstractText>/gi));
+    if (matches.length === 0) return "";
+    return matches.map((m) => stripXmlTags(m[1])).filter(Boolean).join(" ");
+  } catch {
+    return "";
+  }
+}
+function buildReferenceSummaryMessages(paper, ref, realAbstract, citingSentences) {
+  const citingBlock = citingSentences.length > 0 ? citingSentences.join("\n") : "（未在正文中定位到明确引用句，请基于文献标题与摘要说明其主题）";
+  const abstractBlock = realAbstract ? realAbstract.slice(0, 2600) : "（未抓取到开放摘要，请严格只基于标题、期刊信息和本文引用语境概括，绝不编造未给出的具体数值或实验细节！）";
+  return [
+    {
+      role: "system",
+      content: "你是生命科学学术导师。请用极精炼的中文（80~130字，不分点，最多2~3句话）向读者解读某篇参考文献：① 它做了什么核心工作/结论；② 它在当前论文里起什么支撑、对比或方法来源作用。若未提供摘要原文，请坦诚说明仅基于标题与引用语境概括，绝不编造具体实验数字。"
+    },
+    {
+      role: "user",
+      content: [
+        `当前正在阅读的论文：《${paper.title}》 (${paper.journal || paper.publisher})`,
+        `参考文献 [${ref.index}]：${ref.title || ref.rawText}`,
+        ref.journal || ref.year ? `期刊/年份：${ref.journal || ""} ${ref.year || ""}`.trim() : "",
+        `真实摘要原文：
+${abstractBlock}`,
+        `当前论文引用 [${ref.index}] 的上下文原句：
+${citingBlock}`
+      ].filter(Boolean).join("\n\n")
+    }
+  ];
+}
 
 // src/lib/citationGraph.ts
 var MAX_REF_NODES = 14;
@@ -65320,6 +65679,14 @@ var currentMetrics = null;
 var currentNativePdfUrl = null;
 var currentPdfViewerMeta = null;
 var currentPageTransActive = false;
+var currentTopbarMode = "normal";
+var hiddenParaTransIds = /* @__PURE__ */ new Set();
+var hiddenFigTransIds = /* @__PURE__ */ new Set();
+var translatingParaIds = /* @__PURE__ */ new Set();
+var translatingRefIds = /* @__PURE__ */ new Set();
+var summarizingRefIds = /* @__PURE__ */ new Set();
+var refSearchQuery = "";
+var refScopeFilter = "all";
 var bookmarkStore = { folders: [], papers: [] };
 var selectedBookmarkFolderId = "all";
 var bookmarkSearchQuery = "";
@@ -65394,6 +65761,30 @@ function ensureApiKeyOrOpenSettings() {
   }
   return true;
 }
+function setTopbarMode(mode) {
+  currentTopbarMode = mode;
+  const app = $2("app");
+  app.classList.toggle("topbar-compact", mode === "compact");
+  app.classList.toggle("topbar-fullscreen", mode === "fullscreen");
+  const compactBar = $2("topbar-compact-bar");
+  compactBar.classList.toggle("hidden", mode === "normal");
+  const toggleBtn = document.getElementById("btn-toggle-topbar");
+  if (toggleBtn) {
+    toggleBtn.textContent = mode === "normal" ? "▲ 收起" : "▼ 展开";
+  }
+  const expandBtn = document.getElementById("btn-expand-topbar");
+  if (expandBtn) {
+    expandBtn.textContent = mode === "fullscreen" ? "▼ 还原顶部功能栏" : "▼ 展开功能栏";
+  }
+  const refFsBtn = document.getElementById("btn-ref-fullscreen");
+  if (refFsBtn) {
+    refFsBtn.textContent = mode === "fullscreen" ? "⤡ 还原" : "⤢ 占屏";
+  }
+  const compactSel = document.getElementById("sel-compact-tab");
+  if (compactSel && compactSel.value !== activeTabName) {
+    compactSel.value = activeTabName;
+  }
+}
 function switchTab(tabName) {
   const resolved = tabName === "ppt" ? "export" : tabName;
   activeTabName = resolved;
@@ -65403,6 +65794,8 @@ function switchTab(tabName) {
   document.querySelectorAll(".tab-pane").forEach((pane) => {
     pane.classList.toggle("active", pane.id === `tab-${resolved}`);
   });
+  const compactSel = document.getElementById("sel-compact-tab");
+  if (compactSel) compactSel.value = resolved;
   if (gazePollTimer !== null) {
     window.clearInterval(gazePollTimer);
     gazePollTimer = null;
@@ -65855,6 +66248,12 @@ function renderParagraphsPane() {
     ).join("")}</div>` : ""}
           </div>
         ` : "";
+    const targetLang = currentSettings.translateTargetLang || "zh-CN";
+    const cachedTrans = currentCache.paragraphTranslations?.[p.id];
+    const hasMatchingTrans = Boolean(cachedTrans && cachedTrans.lang === targetLang && cachedTrans.text);
+    const showTrans = hasMatchingTrans && !hiddenParaTransIds.has(p.id);
+    const isTransLoading = translatingParaIds.has(p.id);
+    const transHtml = showTrans ? `<div class="para-trans-box"><span class="para-trans-label">🌐 ${escapeHtml2(getLanguageLabel(targetLang))}</span>${escapeHtml2(cachedTrans.text)}</div>` : "";
     return `
         <div class="para-card ${analysis ? "analyzed" : ""}" id="card-${p.id}">
           <div class="para-card-head">
@@ -65863,10 +66262,12 @@ function renderParagraphsPane() {
             ${figChips}
             <div class="para-head-actions">
               <button type="button" class="mini-btn" data-locate-pid="${p.id}" title="在左侧网页滚动高亮定位该段">📍 定位</button>
+              <button type="button" class="mini-btn" data-trans-pid="${p.id}" ${isTransLoading ? "disabled" : ""} title="按顶部目标语种翻译此段并显示在下方">${isTransLoading ? "⏳ 译中" : showTrans ? "🙈 藏译" : "🌐 翻译"}</button>
               <button type="button" class="mini-btn primary" data-analyze-pid="${p.id}">${analysis ? "🔄 重拆" : "✨ 拆解此段"}</button>
             </div>
           </div>
           <div class="para-en-preview" title="点击展开/收起完整英文原文">${escapeHtml2(p.text)}</div>
+          ${transHtml}
           ${analysisHtml}
         </div>
       `;
@@ -65878,6 +66279,12 @@ function renderParagraphsPane() {
     btn.addEventListener("click", () => {
       const pid = btn.getAttribute("data-locate-pid");
       if (pid) sendMessageToActiveTab({ type: "SCROLL_TO_PARAGRAPH", paragraphId: pid });
+    });
+  });
+  listEl.querySelectorAll("[data-trans-pid]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pid = btn.getAttribute("data-trans-pid");
+      if (pid) translateSingleParagraph(pid);
     });
   });
   listEl.querySelectorAll("[data-analyze-pid]").forEach((btn) => {
@@ -65898,6 +66305,85 @@ function renderParagraphsPane() {
       }
     });
   });
+}
+async function translateSingleParagraph(paragraphId) {
+  if (!currentPaper || !currentCache) return;
+  const para = currentPaper.paragraphs.find((p) => p.id === paragraphId);
+  if (!para) return;
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  const existing = currentCache.paragraphTranslations?.[paragraphId];
+  if (existing && existing.lang === targetLang && existing.text) {
+    if (hiddenParaTransIds.has(paragraphId)) {
+      hiddenParaTransIds.delete(paragraphId);
+    } else {
+      hiddenParaTransIds.add(paragraphId);
+    }
+    renderParagraphsPane();
+    return;
+  }
+  translatingParaIds.add(paragraphId);
+  renderParagraphsPane();
+  try {
+    const res = await translateSingleText(para.text, targetLang, currentSettings);
+    if (!currentCache.paragraphTranslations) currentCache.paragraphTranslations = {};
+    currentCache.paragraphTranslations[paragraphId] = {
+      lang: targetLang,
+      text: res.translatedText
+    };
+    hiddenParaTransIds.delete(paragraphId);
+    await savePaperCache(currentCache);
+  } catch (err) {
+    showBanner(`❌ 段落翻译失败：${err.message || err}`, { error: true });
+  } finally {
+    translatingParaIds.delete(paragraphId);
+    renderParagraphsPane();
+  }
+}
+async function batchTranslateCurrentSection() {
+  if (!currentPaper || !currentCache) return;
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  const filtered = getFilteredParagraphs();
+  const pending = filtered.filter((p) => {
+    const c = currentCache.paragraphTranslations?.[p.id];
+    return !c || c.lang !== targetLang || !c.text;
+  });
+  if (pending.length === 0) {
+    filtered.forEach((p) => hiddenParaTransIds.delete(p.id));
+    renderParagraphsPane();
+    showBanner(`✅ 当前章节 ${filtered.length} 段译文已全部展开。`);
+    return;
+  }
+  const btn = document.getElementById("btn-batch-translate-paragraphs");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ 翻译中 (${pending.length})...`;
+  }
+  showBanner(`🌐 正在批量翻译当前章节 ${pending.length} 个段落...`);
+  try {
+    const translatedList = await translateBatchTexts(
+      pending.map((p) => p.text),
+      targetLang,
+      currentSettings
+    );
+    if (!currentCache.paragraphTranslations) currentCache.paragraphTranslations = {};
+    pending.forEach((p, idx) => {
+      const t = translatedList[idx];
+      if (t) {
+        currentCache.paragraphTranslations[p.id] = { lang: targetLang, text: t };
+        hiddenParaTransIds.delete(p.id);
+      }
+    });
+    await savePaperCache(currentCache);
+    renderParagraphsPane();
+    showBanner(`✅ 已完成 ${pending.length} 段翻译并缓存！`);
+  } catch (err) {
+    showBanner(`❌ 批量翻译失败：${err.message || err}`, { error: true });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🌐 批量翻译当前章";
+    }
+  }
 }
 async function analyzeParagraphBatches(targets) {
   if (!currentPaper || !currentCache) return;
@@ -65994,6 +66480,12 @@ function renderFiguresPane() {
   });
   const fig = currentPaper.figures.find((f) => f.id === selectedFigureId);
   const existingMd = currentCache.figures[fig.id];
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  const cachedFigTrans = currentCache.figureCaptionTranslations?.[fig.id];
+  const hasMatchingFigTrans = Boolean(
+    cachedFigTrans && cachedFigTrans.lang === targetLang && cachedFigTrans.captionText
+  );
+  const showFigTrans = hasMatchingFigTrans && !hiddenFigTransIds.has(fig.id);
   container.innerHTML = `
     <div class="fig-viewer-card">
       <div class="fig-viewer-header">
@@ -66017,10 +66509,17 @@ function renderFiguresPane() {
         />
       </div>
 
-      <details class="fig-caption-details">
-        <summary>📄 查看完整英文原图注 (${fig.caption.length} 字符，含所有子图说明)</summary>
-        <div class="fig-caption-body">${escapeHtml2(fig.caption)}</div>
-      </details>
+      <div class="fig-caption-bar">
+        <details id="fig-caption-details" class="fig-caption-details" ${showFigTrans ? "open" : ""}>
+          <summary>📄 查看完整英文原图注 (${fig.caption.length} 字符，含所有子图说明)</summary>
+          <div class="fig-caption-body">${escapeHtml2(fig.caption)}</div>
+          ${showFigTrans ? `<div class="fig-caption-trans-box">
+                  ${cachedFigTrans.titleText ? `<div class="fig-caption-trans-title">🌐 ${escapeHtml2(cachedFigTrans.titleText)}</div>` : ""}
+                  <div><span class="para-trans-label">🌐 ${escapeHtml2(getLanguageLabel(targetLang))}</span>${escapeHtml2(cachedFigTrans.captionText)}</div>
+                </div>` : ""}
+        </details>
+        <button type="button" class="mini-btn" id="btn-translate-fig-caption" title="按顶部目标语种翻译图题与完整图注（自动缓存）">${showFigTrans ? "🙈 隐藏译文" : "🌐 翻译图注"}</button>
+      </div>
     </div>
 
     <div class="action-card">
@@ -66060,9 +66559,52 @@ function renderFiguresPane() {
   $2("btn-scroll-to-fig").addEventListener("click", () => {
     sendMessageToActiveTab({ type: "SCROLL_TO_FIGURE", figureId: fig.id });
   });
+  $2("btn-translate-fig-caption").addEventListener("click", () => {
+    translateCurrentFigureCaption(fig);
+  });
   $2("btn-explain-current-fig").addEventListener("click", () => {
     analyzeSingleFigure(fig.id);
   });
+}
+async function translateCurrentFigureCaption(fig) {
+  if (!currentPaper || !currentCache) return;
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  const existing = currentCache.figureCaptionTranslations?.[fig.id];
+  if (existing && existing.lang === targetLang && existing.captionText) {
+    if (hiddenFigTransIds.has(fig.id)) {
+      hiddenFigTransIds.delete(fig.id);
+    } else {
+      hiddenFigTransIds.add(fig.id);
+    }
+    renderFiguresPane();
+    return;
+  }
+  const btn = document.getElementById("btn-translate-fig-caption");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 翻译中...";
+  }
+  try {
+    const [titleRes, captionRes] = await Promise.all([
+      fig.title ? translateSingleText(fig.title, targetLang, currentSettings) : Promise.resolve({ translatedText: "" }),
+      translateSingleText(fig.caption, targetLang, currentSettings)
+    ]);
+    if (!currentCache.figureCaptionTranslations) currentCache.figureCaptionTranslations = {};
+    currentCache.figureCaptionTranslations[fig.id] = {
+      lang: targetLang,
+      titleText: titleRes.translatedText || "",
+      captionText: captionRes.translatedText || ""
+    };
+    hiddenFigTransIds.delete(fig.id);
+    await savePaperCache(currentCache);
+    renderFiguresPane();
+  } catch (err) {
+    showBanner(`❌ 图注翻译失败：${err.message || err}`, { error: true });
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🌐 翻译图注";
+    }
+  }
 }
 async function analyzeSingleFigure(figureId, batchMode = false) {
   if (!currentPaper || !currentCache) return;
@@ -66701,15 +67243,13 @@ function renderSpreadsheetPreviewHtml(attId, parsed) {
 function renderAttachmentsPane() {
   const listEl = document.getElementById("attachments-list");
   const badgeEl = document.getElementById("attachments-summary-badge");
-  const accCard = document.getElementById("accessions-card");
   const qaChk = document.getElementById("chk-include-att-qa");
-  if (!listEl || !badgeEl || !accCard || !currentPaper || !currentCache) return;
+  if (!listEl || !badgeEl || !currentPaper || !currentCache) return;
   updateTabBadges();
   if (qaChk) {
     qaChk.checked = currentCache.includeAttachmentsInQa !== false;
   }
   const atts = currentPaper.attachments || [];
-  const accs = currentPaper.accessions || [];
   const parsedMap = currentCache.parsedAttachments || {};
   const prCount = atts.filter((a) => a.category === "peer_review").length;
   const sdCount = atts.filter((a) => a.category === "source_data").length;
@@ -66813,25 +67353,193 @@ function renderAttachmentsPane() {
       }
     });
   });
-  const hasExtras = accs.length > 0 || Boolean(currentPaper.dataAvailabilityText) || Boolean(currentPaper.codeAvailabilityText) || Boolean(currentPaper.peerReviewHtmlText);
-  if (!hasExtras) {
-    accCard.classList.add("hidden");
-  } else {
-    accCard.classList.remove("hidden");
-    const accChips = accs.length > 0 ? `<div class="chip-row" style="margin:6px 0 8px 0;">${accs.map(
-      (a) => `<a class="accession-chip" href="${escapeHtml2(a.url)}" target="_blank" rel="noopener">🧬 ${escapeHtml2(a.database)}: ${escapeHtml2(a.accession)} ↗</a>`
-    ).join("")}</div>` : "";
-    const prTextHtml = currentPaper.peerReviewHtmlText ? `<p class="md-p"><strong>Peer Review 说明：</strong>${escapeHtml2(currentPaper.peerReviewHtmlText)}</p>` : "";
-    const daTextHtml = currentPaper.dataAvailabilityText ? `<p class="md-p"><strong>Data Availability：</strong>${escapeHtml2(currentPaper.dataAvailabilityText)}</p>` : "";
-    const caTextHtml = currentPaper.codeAvailabilityText ? `<p class="md-p"><strong>Code Availability：</strong>${escapeHtml2(currentPaper.codeAvailabilityText)}</p>` : "";
-    accCard.innerHTML = `
-      <div class="section-subtitle">🧬 公共数据库编号 & 数据/代码声明</div>
-      ${accChips}
-      <details class="fig-caption-details" style="padding:4px 0;background:transparent;">
-        <summary>查看原文 Data / Code / Peer Review 声明</summary>
-        <div class="fig-caption-body">${prTextHtml}${daTextHtml}${caTextHtml}</div>
-      </details>
-    `;
+  renderReferencesSection();
+}
+function getFilteredReferences() {
+  const allRefs = currentPaper?.references || [];
+  const q = refSearchQuery.trim().toLowerCase();
+  return allRefs.filter((r) => {
+    if (refScopeFilter === "intro" && !r.citedInIntro) return false;
+    if (!q) return true;
+    const idxMatch = String(r.index) === q || `[${r.index}]`.includes(q);
+    const haystack = `${r.title || ""} ${r.firstAuthor || ""} ${r.journal || ""} ${r.year || ""} ${r.doi || ""} ${r.rawText || ""}`.toLowerCase();
+    return idxMatch || haystack.includes(q);
+  });
+}
+function renderReferencesSection() {
+  const listEl = document.getElementById("references-list");
+  const badgeEl = document.getElementById("ref-count-badge");
+  if (!listEl || !badgeEl || !currentPaper || !currentCache) return;
+  const allRefs = currentPaper.references || [];
+  const filtered = getFilteredReferences();
+  const introCount = allRefs.filter((r) => r.citedInIntro).length;
+  badgeEl.textContent = allRefs.length > 0 ? `共 ${allRefs.length} 篇（显示 ${filtered.length}${introCount > 0 ? ` · 引言 ${introCount}` : ""}）` : "0 篇";
+  if (allRefs.length === 0) {
+    listEl.innerHTML = '<div class="empty-hint">当前网页暂未解析到参考文献列表（提示：部分期刊将 References 折叠在页尾，可向下滚动网页后点顶部「🔄 抓取」重试；数据可用性编号已统一移至「方法拆解」模块）。</div>';
+    return;
+  }
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="empty-hint">没有匹配当前搜索/筛选条件的参考文献。</div>';
+    return;
+  }
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  listEl.innerHTML = filtered.map((ref) => {
+    const extUrl = buildReferenceExternalUrl(ref);
+    const displayTitle = (ref.title || ref.rawText || `Reference ${ref.index}`).trim();
+    const metaParts = [ref.firstAuthor, ref.journal, ref.year].filter(Boolean).map((x) => escapeHtml2(String(x)));
+    const cachedTrans = currentCache.referenceTranslations?.[ref.refId];
+    const hasTrans = Boolean(cachedTrans && cachedTrans.lang === targetLang && cachedTrans.text);
+    const isTransLoading = translatingRefIds.has(ref.refId);
+    const cachedSummary = currentCache.referenceSummaries?.[ref.refId];
+    const isSumLoading = summarizingRefIds.has(ref.refId);
+    const transHtml = hasTrans ? `<div class="ref-trans-line">🌐 ${escapeHtml2(cachedTrans.text)}</div>` : "";
+    const summaryHtml = cachedSummary?.summary ? `<div class="ref-summary-box">
+            <div class="ref-summary-meta">📖 摘要解读 · 来源：${escapeHtml2(cachedSummary.source || "Context")}${typeof cachedSummary.citedByCount === "number" ? ` · 被引 ${cachedSummary.citedByCount}` : ""}</div>
+            <div>${escapeHtml2(cachedSummary.summary)}</div>
+            ${cachedSummary.abstract ? `<details class="ref-abstract-details">
+                    <summary>查看英文原摘要 (${cachedSummary.abstract.length} 字符)</summary>
+                    <div class="ref-abstract-body">${escapeHtml2(cachedSummary.abstract)}</div>
+                  </details>` : ""}
+          </div>` : "";
+    return `
+        <div class="ref-card" data-ref-card="${escapeHtml2(ref.refId)}">
+          <div class="ref-card-head">
+            <span class="ref-num-badge">[${ref.index}]</span>
+            <div class="ref-link-wrap">
+              <a class="ref-title-link" href="${escapeHtml2(extUrl)}" target="_blank" rel="noopener" title="新窗口打开该参考文献">${escapeHtml2(displayTitle)} ↗</a>
+              <div class="ref-meta-line">
+                ${metaParts.length > 0 ? `<span>${metaParts.join(" · ")}</span>` : ""}
+                ${ref.doi ? `<span>DOI: ${escapeHtml2(ref.doi)}</span>` : ""}
+                ${ref.citedInIntro ? '<span class="ref-intro-pill">Intro</span>' : ""}
+              </div>
+              <div class="ref-actions">
+                <button type="button" class="mini-btn" data-ref-trans="${escapeHtml2(ref.refId)}" ${isTransLoading ? "disabled" : ""}>
+                  ${isTransLoading ? "⏳ 译中" : hasTrans ? "🔄 重译" : "🌐 翻译"}
+                </button>
+                <button type="button" class="mini-btn primary" data-ref-summary="${escapeHtml2(ref.refId)}" ${isSumLoading ? "disabled" : ""}>
+                  ${isSumLoading ? "⏳ 解读中" : cachedSummary?.summary ? "🔄 重读摘要" : "📖 摘要解读"}
+                </button>
+                <a class="mini-btn" href="${escapeHtml2(extUrl)}" target="_blank" rel="noopener">↗ 打开文献</a>
+              </div>
+              ${transHtml}
+              ${summaryHtml}
+            </div>
+          </div>
+        </div>
+      `;
+  }).join("");
+  listEl.querySelectorAll("[data-ref-trans]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const refId = btn.getAttribute("data-ref-trans");
+      if (refId) translateSingleReference(refId);
+    });
+  });
+  listEl.querySelectorAll("[data-ref-summary]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const refId = btn.getAttribute("data-ref-summary");
+      if (refId) summarizeReferenceItem(refId);
+    });
+  });
+}
+async function translateSingleReference(refId) {
+  if (!currentPaper || !currentCache) return;
+  const ref = currentPaper.references.find((r) => r.refId === refId);
+  if (!ref) return;
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  const sourceText = (ref.title || ref.rawText || "").trim();
+  if (!sourceText) return;
+  translatingRefIds.add(refId);
+  renderReferencesSection();
+  try {
+    const res = await translateSingleText(sourceText, targetLang, currentSettings);
+    if (!currentCache.referenceTranslations) currentCache.referenceTranslations = {};
+    currentCache.referenceTranslations[refId] = {
+      lang: targetLang,
+      text: res.translatedText
+    };
+    await savePaperCache(currentCache);
+  } catch (err) {
+    showBanner(`❌ 参考文献 [${ref.index}] 翻译失败：${err.message || err}`, { error: true });
+  } finally {
+    translatingRefIds.delete(refId);
+    renderReferencesSection();
+  }
+}
+async function batchTranslateVisibleReferences() {
+  if (!currentPaper || !currentCache) return;
+  const targetLang = currentSettings.translateTargetLang || "zh-CN";
+  const filtered = getFilteredReferences();
+  const pending = filtered.filter((r) => {
+    const cached = currentCache.referenceTranslations?.[r.refId];
+    return !cached || cached.lang !== targetLang || !cached.text;
+  }).slice(0, 25);
+  if (pending.length === 0) {
+    showBanner("✅ 当前可见参考文献均已翻译（如需重译请点单条「重译」）。");
+    return;
+  }
+  const btn = document.getElementById("btn-ref-batch-translate");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ 翻译中 (${pending.length})...`;
+  }
+  showBanner(`🌐 正在批量翻译 ${pending.length} 条参考文献标题...`);
+  try {
+    const translatedList = await translateBatchTexts(
+      pending.map((r) => (r.title || r.rawText || "").trim()),
+      targetLang,
+      currentSettings
+    );
+    if (!currentCache.referenceTranslations) currentCache.referenceTranslations = {};
+    pending.forEach((r, idx) => {
+      const t = translatedList[idx];
+      if (t) {
+        currentCache.referenceTranslations[r.refId] = { lang: targetLang, text: t };
+      }
+    });
+    await savePaperCache(currentCache);
+    renderReferencesSection();
+    showBanner(`✅ 已完成 ${pending.length} 条参考文献标题翻译并缓存！`);
+  } catch (err) {
+    showBanner(`❌ 批量翻译参考文献失败：${err.message || err}`, { error: true });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🌐 批量翻译";
+    }
+  }
+}
+async function summarizeReferenceItem(refId) {
+  if (!currentPaper || !currentCache) return;
+  if (!ensureApiKeyOrOpenSettings()) return;
+  const ref = currentPaper.references.find((r) => r.refId === refId);
+  if (!ref) return;
+  summarizingRefIds.add(refId);
+  renderReferencesSection();
+  showBanner(`📖 正在拉取 [${ref.index}] 真实摘要并生成中文解读...`);
+  try {
+    const meta = await fetchReferenceRealAbstract(ref);
+    const citing = findCitingSentencesInPaper(currentPaper, ref.index, 3);
+    const summary = await streamLlmCompletion({
+      settings: currentSettings,
+      paperKey: currentPaper.cacheKey,
+      temperature: 0.25,
+      messages: buildReferenceSummaryMessages(currentPaper, ref, meta.abstract, citing)
+    });
+    if (!currentCache.referenceSummaries) currentCache.referenceSummaries = {};
+    currentCache.referenceSummaries[refId] = {
+      summary: summary.trim(),
+      abstract: meta.abstract || void 0,
+      citedByCount: meta.citedByCount,
+      source: meta.source,
+      updatedAt: Date.now()
+    };
+    await savePaperCache(currentCache);
+    showBanner(`✅ 已完成参考文献 [${ref.index}] 摘要解读（来源：${meta.source}）。`);
+  } catch (err) {
+    showBanner(`❌ 参考文献 [${ref.index}] 解读失败：${err.message || err}`, { error: true });
+  } finally {
+    summarizingRefIds.delete(refId);
+    renderReferencesSection();
   }
 }
 async function parseAndAnalyzeAttachment(attId, withAi) {
@@ -68064,6 +68772,48 @@ async function init() {
       if (tab) switchTab(tab);
     });
   });
+  $2("btn-toggle-topbar").addEventListener("click", () => {
+    setTopbarMode(currentTopbarMode === "normal" ? "compact" : "normal");
+  });
+  $2("btn-expand-topbar").addEventListener("click", () => setTopbarMode("normal"));
+  $2("sel-compact-tab").addEventListener("change", (e) => {
+    const tab = e.target.value;
+    if (tab) switchTab(tab);
+  });
+  const dragHandle = $2("workspace-drag-handle");
+  let dragStartY = null;
+  let dragMoved = false;
+  dragHandle.addEventListener("pointerdown", (e) => {
+    dragStartY = e.clientY;
+    dragMoved = false;
+    dragHandle.classList.add("dragging");
+    dragHandle.setPointerCapture?.(e.pointerId);
+  });
+  dragHandle.addEventListener("pointermove", (e) => {
+    if (dragStartY === null) return;
+    if (Math.abs(e.clientY - dragStartY) > 6) dragMoved = true;
+  });
+  const finishDrag = (e) => {
+    if (dragStartY === null) return;
+    const dy = e.clientY - dragStartY;
+    dragStartY = null;
+    dragHandle.classList.remove("dragging");
+    if (!dragMoved || Math.abs(dy) < 8) {
+      setTopbarMode(currentTopbarMode === "normal" ? "compact" : "normal");
+      return;
+    }
+    if (dy <= -95) {
+      setTopbarMode("fullscreen");
+    } else if (dy <= -30) {
+      setTopbarMode(currentTopbarMode === "normal" ? "compact" : "fullscreen");
+    } else if (dy >= 95) {
+      setTopbarMode("normal");
+    } else if (dy >= 30) {
+      setTopbarMode(currentTopbarMode === "fullscreen" ? "compact" : "normal");
+    }
+  };
+  dragHandle.addEventListener("pointerup", finishDrag);
+  dragHandle.addEventListener("pointercancel", finishDrag);
   $2("btn-refresh-paper").addEventListener("click", () => refreshPaperFromActiveTab());
   $2("btn-open-settings").addEventListener("click", openSettingsModal);
   $2("btn-close-settings").addEventListener("click", closeSettingsModal);
@@ -68208,7 +68958,29 @@ async function init() {
     const targets = unanalyzed.length > 0 ? unanalyzed : getFilteredParagraphs();
     analyzeParagraphBatches(targets);
   });
+  $2("btn-batch-translate-paragraphs").addEventListener("click", batchTranslateCurrentSection);
   $2("chk-inline-webpage").addEventListener("change", syncInlineWebpageAnnotations);
+  $2("ref-search-input").addEventListener("input", (e) => {
+    refSearchQuery = e.target.value || "";
+    renderReferencesSection();
+  });
+  document.querySelectorAll("#ref-scope-chips [data-ref-scope]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      refScopeFilter = btn.getAttribute("data-ref-scope") || "all";
+      document.querySelectorAll("#ref-scope-chips [data-ref-scope]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-ref-scope") === refScopeFilter);
+      });
+      renderReferencesSection();
+    });
+  });
+  $2("btn-ref-batch-translate").addEventListener("click", batchTranslateVisibleReferences);
+  $2("btn-ref-fullscreen").addEventListener("click", () => {
+    const nextMode = currentTopbarMode === "fullscreen" ? "normal" : "fullscreen";
+    setTopbarMode(nextMode);
+    if (nextMode === "fullscreen") {
+      document.getElementById("references-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
   $2("btn-batch-figures").addEventListener("click", analyzeAllFiguresBatch);
   initVoiceMentorControls();
   document.querySelectorAll("#annotation-color-filters [data-hl-filter]").forEach((btn) => {

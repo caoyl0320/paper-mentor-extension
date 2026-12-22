@@ -2350,5 +2350,361 @@ body {
   line-height: 1.35;
 }
 
+/* ==================== v0.5 Collapsible Topbar & Bottom-Sheet Drag Handle ==================== */
+.topbar-compact-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.compact-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.compact-logo {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.compact-tab-select {
+  height: 26px;
+  max-width: 170px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.compact-expand-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f766e;
+  background: #ffffff;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.compact-expand-btn:hover {
+  background: #f0fdfa;
+}
+
+#app.topbar-compact .topbar {
+  padding: 2px 12px;
+}
+
+#app.topbar-compact .brand-row,
+#app.topbar-compact #paper-meta-card,
+#app.topbar-compact .main-tabs-flow {
+  display: none !important;
+}
+
+#app.topbar-compact #topbar-compact-bar {
+  display: flex !important;
+}
+
+#app.topbar-fullscreen .topbar {
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(6px);
+}
+
+#app.topbar-fullscreen .brand-row,
+#app.topbar-fullscreen #paper-meta-card,
+#app.topbar-fullscreen .main-tabs-flow {
+  display: none !important;
+}
+
+#app.topbar-fullscreen #topbar-compact-bar {
+  display: flex !important;
+  padding: 3px 0;
+}
+
+#app.topbar-fullscreen .compact-tab-select {
+  height: 22px;
+  font-size: 11px;
+}
+
+#app.topbar-fullscreen .compact-expand-btn {
+  height: 22px;
+  font-size: 10.5px;
+  padding: 0 7px;
+}
+
+.workspace-drag-handle {
+  height: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  cursor: ns-resize;
+  flex-shrink: 0;
+  touch-action: none;
+  user-select: none;
+  transition: background 0.14s ease;
+}
+
+.workspace-drag-handle:hover,
+.workspace-drag-handle.dragging {
+  background: #ccfbf1;
+}
+
+.drag-pill {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: #94a3b8;
+  transition: background 0.14s ease, width 0.14s ease;
+}
+
+.workspace-drag-handle:hover .drag-pill,
+.workspace-drag-handle.dragging .drag-pill {
+  background: #0d9488;
+  width: 56px;
+}
+
+/* ==================== v0.5 Inline Translations (Paragraphs & Figure Legends) ==================== */
+.para-trans-box {
+  margin-top: 7px;
+  padding: 7px 9px;
+  background: #f0f9ff;
+  border-left: 3px solid #0284c7;
+  border-radius: 0 6px 6px 0;
+  font-size: 12.2px;
+  line-height: 1.6;
+  color: #0f172a;
+}
+
+.para-trans-label {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0369a1;
+  margin-right: 6px;
+}
+
+.fig-caption-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fig-caption-bar .fig-caption-details {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.fig-caption-trans-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-left: 3px solid #0284c7;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.62;
+  color: #0f172a;
+  white-space: pre-wrap;
+}
+
+.fig-caption-trans-title {
+  font-weight: 700;
+  color: #0c4a6e;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed #bae6fd;
+}
+
+/* ==================== v0.5 References Section in Attachments Tab ==================== */
+.ref-section-card {
+  margin-top: 10px;
+}
+
+.ref-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ref-header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ref-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ref-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  flex-wrap: wrap;
+}
+
+.ref-filter-row .field-input {
+  flex: 1;
+  min-width: 140px;
+  height: 29px;
+  font-size: 11.5px;
+  padding: 0 8px;
+}
+
+.ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+  max-height: none;
+}
+
+.ref-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 7px 9px;
+  transition: border-color 0.14s ease;
+}
+
+.ref-card:hover {
+  border-color: #99f6e4;
+}
+
+.ref-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.ref-num-badge {
+  flex-shrink: 0;
+  min-width: 28px;
+  padding: 1px 5px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0f766e;
+  background: #ccfbf1;
+  border-radius: 5px;
+  margin-top: 1px;
+}
+
+.ref-link-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.ref-title-link {
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  word-break: break-word;
+}
+
+.ref-title-link:hover {
+  color: #0d9488;
+  text-decoration: underline;
+}
+
+.ref-meta-line {
+  margin-top: 2px;
+  font-size: 10.8px;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ref-intro-pill {
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 9.8px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 4px;
+}
+
+.ref-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+
+.ref-trans-line {
+  margin-top: 5px;
+  padding: 4px 7px;
+  background: #f0f9ff;
+  border-left: 2.5px solid #0284c7;
+  border-radius: 0 5px 5px 0;
+  font-size: 11.4px;
+  line-height: 1.45;
+  color: #0c4a6e;
+}
+
+.ref-summary-box {
+  margin-top: 5px;
+  padding: 6px 8px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #134e4a;
+}
+
+.ref-summary-meta {
+  font-size: 10px;
+  color: #0f766e;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.ref-abstract-details summary {
+  font-size: 10.5px;
+  color: #475569;
+  cursor: pointer;
+  margin-top: 4px;
+}
+
+.ref-abstract-body {
+  margin-top: 3px;
+  font-size: 10.8px;
+  line-height: 1.45;
+  color: #334155;
+  background: #ffffff;
+  padding: 5px 6px;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+}
+
+
 
 

@@ -67,7 +67,18 @@ import {
   downloadPptxFile,
   generateAcademicPptDeck,
 } from '../lib/ppt';
-import { TRANSLATE_LANGUAGES } from '../lib/translate';
+import {
+  getLanguageLabel,
+  TRANSLATE_LANGUAGES,
+  translateBatchTexts,
+  translateSingleText,
+} from '../lib/translate';
+import {
+  buildReferenceExternalUrl,
+  buildReferenceSummaryMessages,
+  fetchReferenceRealAbstract,
+  findCitingSentencesInPaper,
+} from '../lib/references';
 import {
   buildSciHubUrl,
   fetchJournalMetricsAndOa,
@@ -99,6 +110,16 @@ let currentMetrics: JournalMetrics | null = null;
 let currentNativePdfUrl: string | null = null;
 let currentPdfViewerMeta: { src: string; paperKey: string; title: string } | null = null;
 let currentPageTransActive = false;
+
+type TopbarMode = 'normal' | 'compact' | 'fullscreen';
+let currentTopbarMode: TopbarMode = 'normal';
+const hiddenParaTransIds = new Set<string>();
+const hiddenFigTransIds = new Set<string>();
+const translatingParaIds = new Set<string>();
+const translatingRefIds = new Set<string>();
+const summarizingRefIds = new Set<string>();
+let refSearchQuery = '';
+let refScopeFilter: 'all' | 'intro' = 'all';
 
 let bookmarkStore: BookmarkStore = { folders: [], papers: [] };
 let selectedBookmarkFolderId = 'all';
@@ -201,6 +222,36 @@ function ensureApiKeyOrOpenSettings(): boolean {
   return true;
 }
 
+function setTopbarMode(mode: TopbarMode) {
+  currentTopbarMode = mode;
+  const app = $('app');
+  app.classList.toggle('topbar-compact', mode === 'compact');
+  app.classList.toggle('topbar-fullscreen', mode === 'fullscreen');
+
+  const compactBar = $('topbar-compact-bar');
+  compactBar.classList.toggle('hidden', mode === 'normal');
+
+  const toggleBtn = document.getElementById('btn-toggle-topbar');
+  if (toggleBtn) {
+    toggleBtn.textContent = mode === 'normal' ? '▲ 收起' : '▼ 展开';
+  }
+
+  const expandBtn = document.getElementById('btn-expand-topbar');
+  if (expandBtn) {
+    expandBtn.textContent = mode === 'fullscreen' ? '▼ 还原顶部功能栏' : '▼ 展开功能栏';
+  }
+
+  const refFsBtn = document.getElementById('btn-ref-fullscreen');
+  if (refFsBtn) {
+    refFsBtn.textContent = mode === 'fullscreen' ? '⤡ 还原' : '⤢ 占屏';
+  }
+
+  const compactSel = document.getElementById('sel-compact-tab') as HTMLSelectElement | null;
+  if (compactSel && compactSel.value !== activeTabName) {
+    compactSel.value = activeTabName;
+  }
+}
+
 function switchTab(tabName: typeof activeTabName | 'ppt') {
   const resolved: typeof activeTabName = tabName === 'ppt' ? 'export' : tabName;
   activeTabName = resolved;
@@ -210,6 +261,8 @@ function switchTab(tabName: typeof activeTabName | 'ppt') {
   document.querySelectorAll('.tab-pane').forEach((pane) => {
     pane.classList.toggle('active', pane.id === `tab-${resolved}`);
   });
+  const compactSel = document.getElementById('sel-compact-tab') as HTMLSelectElement | null;
+  if (compactSel) compactSel.value = resolved;
 
   if (gazePollTimer !== null) {
     window.clearInterval(gazePollTimer);
@@ -779,6 +832,15 @@ function renderParagraphsPane() {
         `
         : '';
 
+      const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+      const cachedTrans = currentCache!.paragraphTranslations?.[p.id];
+      const hasMatchingTrans = Boolean(cachedTrans && cachedTrans.lang === targetLang && cachedTrans.text);
+      const showTrans = hasMatchingTrans && !hiddenParaTransIds.has(p.id);
+      const isTransLoading = translatingParaIds.has(p.id);
+      const transHtml = showTrans
+        ? `<div class="para-trans-box"><span class="para-trans-label">🌐 ${escapeHtml(getLanguageLabel(targetLang))}</span>${escapeHtml(cachedTrans!.text)}</div>`
+        : '';
+
       return `
         <div class="para-card ${analysis ? 'analyzed' : ''}" id="card-${p.id}">
           <div class="para-card-head">
@@ -787,10 +849,12 @@ function renderParagraphsPane() {
             ${figChips}
             <div class="para-head-actions">
               <button type="button" class="mini-btn" data-locate-pid="${p.id}" title="在左侧网页滚动高亮定位该段">📍 定位</button>
+              <button type="button" class="mini-btn" data-trans-pid="${p.id}" ${isTransLoading ? 'disabled' : ''} title="按顶部目标语种翻译此段并显示在下方">${isTransLoading ? '⏳ 译中' : showTrans ? '🙈 藏译' : '🌐 翻译'}</button>
               <button type="button" class="mini-btn primary" data-analyze-pid="${p.id}">${analysis ? '🔄 重拆' : '✨ 拆解此段'}</button>
             </div>
           </div>
           <div class="para-en-preview" title="点击展开/收起完整英文原文">${escapeHtml(p.text)}</div>
+          ${transHtml}
           ${analysisHtml}
         </div>
       `;
@@ -806,6 +870,13 @@ function renderParagraphsPane() {
     btn.addEventListener('click', () => {
       const pid = btn.getAttribute('data-locate-pid');
       if (pid) sendMessageToActiveTab({ type: 'SCROLL_TO_PARAGRAPH', paragraphId: pid });
+    });
+  });
+
+  listEl.querySelectorAll('[data-trans-pid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.getAttribute('data-trans-pid');
+      if (pid) translateSingleParagraph(pid);
     });
   });
 
@@ -828,6 +899,90 @@ function renderParagraphsPane() {
       }
     });
   });
+}
+
+async function translateSingleParagraph(paragraphId: string) {
+  if (!currentPaper || !currentCache) return;
+  const para = currentPaper.paragraphs.find((p) => p.id === paragraphId);
+  if (!para) return;
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const existing = currentCache.paragraphTranslations?.[paragraphId];
+
+  if (existing && existing.lang === targetLang && existing.text) {
+    if (hiddenParaTransIds.has(paragraphId)) {
+      hiddenParaTransIds.delete(paragraphId);
+    } else {
+      hiddenParaTransIds.add(paragraphId);
+    }
+    renderParagraphsPane();
+    return;
+  }
+
+  translatingParaIds.add(paragraphId);
+  renderParagraphsPane();
+  try {
+    const res = await translateSingleText(para.text, targetLang, currentSettings);
+    if (!currentCache.paragraphTranslations) currentCache.paragraphTranslations = {};
+    currentCache.paragraphTranslations[paragraphId] = {
+      lang: targetLang,
+      text: res.translatedText,
+    };
+    hiddenParaTransIds.delete(paragraphId);
+    await savePaperCache(currentCache);
+  } catch (err) {
+    showBanner(`❌ 段落翻译失败：${(err as Error).message || err}`, { error: true });
+  } finally {
+    translatingParaIds.delete(paragraphId);
+    renderParagraphsPane();
+  }
+}
+
+async function batchTranslateCurrentSection() {
+  if (!currentPaper || !currentCache) return;
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const filtered = getFilteredParagraphs();
+  const pending = filtered.filter((p) => {
+    const c = currentCache!.paragraphTranslations?.[p.id];
+    return !c || c.lang !== targetLang || !c.text;
+  });
+  if (pending.length === 0) {
+    filtered.forEach((p) => hiddenParaTransIds.delete(p.id));
+    renderParagraphsPane();
+    showBanner(`✅ 当前章节 ${filtered.length} 段译文已全部展开。`);
+    return;
+  }
+
+  const btn = document.getElementById('btn-batch-translate-paragraphs') as HTMLButtonElement | null;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ 翻译中 (${pending.length})...`;
+  }
+  showBanner(`🌐 正在批量翻译当前章节 ${pending.length} 个段落...`);
+  try {
+    const translatedList = await translateBatchTexts(
+      pending.map((p) => p.text),
+      targetLang,
+      currentSettings
+    );
+    if (!currentCache.paragraphTranslations) currentCache.paragraphTranslations = {};
+    pending.forEach((p, idx) => {
+      const t = translatedList[idx];
+      if (t) {
+        currentCache!.paragraphTranslations![p.id] = { lang: targetLang, text: t };
+        hiddenParaTransIds.delete(p.id);
+      }
+    });
+    await savePaperCache(currentCache);
+    renderParagraphsPane();
+    showBanner(`✅ 已完成 ${pending.length} 段翻译并缓存！`);
+  } catch (err) {
+    showBanner(`❌ 批量翻译失败：${(err as Error).message || err}`, { error: true });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🌐 批量翻译当前章';
+    }
+  }
 }
 
 async function analyzeParagraphBatches(targets: PaperParagraph[]) {
@@ -943,6 +1098,12 @@ function renderFiguresPane() {
 
   const fig = currentPaper.figures.find((f) => f.id === selectedFigureId)!;
   const existingMd = currentCache.figures[fig.id];
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const cachedFigTrans = currentCache.figureCaptionTranslations?.[fig.id];
+  const hasMatchingFigTrans = Boolean(
+    cachedFigTrans && cachedFigTrans.lang === targetLang && cachedFigTrans.captionText
+  );
+  const showFigTrans = hasMatchingFigTrans && !hiddenFigTransIds.has(fig.id);
 
   container.innerHTML = `
     <div class="fig-viewer-card">
@@ -967,10 +1128,21 @@ function renderFiguresPane() {
         />
       </div>
 
-      <details class="fig-caption-details">
-        <summary>📄 查看完整英文原图注 (${fig.caption.length} 字符，含所有子图说明)</summary>
-        <div class="fig-caption-body">${escapeHtml(fig.caption)}</div>
-      </details>
+      <div class="fig-caption-bar">
+        <details id="fig-caption-details" class="fig-caption-details" ${showFigTrans ? 'open' : ''}>
+          <summary>📄 查看完整英文原图注 (${fig.caption.length} 字符，含所有子图说明)</summary>
+          <div class="fig-caption-body">${escapeHtml(fig.caption)}</div>
+          ${
+            showFigTrans
+              ? `<div class="fig-caption-trans-box">
+                  ${cachedFigTrans!.titleText ? `<div class="fig-caption-trans-title">🌐 ${escapeHtml(cachedFigTrans!.titleText)}</div>` : ''}
+                  <div><span class="para-trans-label">🌐 ${escapeHtml(getLanguageLabel(targetLang))}</span>${escapeHtml(cachedFigTrans!.captionText)}</div>
+                </div>`
+              : ''
+          }
+        </details>
+        <button type="button" class="mini-btn" id="btn-translate-fig-caption" title="按顶部目标语种翻译图题与完整图注（自动缓存）">${showFigTrans ? '🙈 隐藏译文' : '🌐 翻译图注'}</button>
+      </div>
     </div>
 
     <div class="action-card">
@@ -1023,9 +1195,56 @@ function renderFiguresPane() {
     sendMessageToActiveTab({ type: 'SCROLL_TO_FIGURE', figureId: fig.id });
   });
 
+  $('btn-translate-fig-caption').addEventListener('click', () => {
+    translateCurrentFigureCaption(fig);
+  });
+
   $('btn-explain-current-fig').addEventListener('click', () => {
     analyzeSingleFigure(fig.id);
   });
+}
+
+async function translateCurrentFigureCaption(fig: ExtractedPaper['figures'][number]) {
+  if (!currentPaper || !currentCache) return;
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const existing = currentCache.figureCaptionTranslations?.[fig.id];
+
+  if (existing && existing.lang === targetLang && existing.captionText) {
+    if (hiddenFigTransIds.has(fig.id)) {
+      hiddenFigTransIds.delete(fig.id);
+    } else {
+      hiddenFigTransIds.add(fig.id);
+    }
+    renderFiguresPane();
+    return;
+  }
+
+  const btn = document.getElementById('btn-translate-fig-caption') as HTMLButtonElement | null;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ 翻译中...';
+  }
+  try {
+    const [titleRes, captionRes] = await Promise.all([
+      fig.title ? translateSingleText(fig.title, targetLang, currentSettings) : Promise.resolve({ translatedText: '' }),
+      translateSingleText(fig.caption, targetLang, currentSettings),
+    ]);
+    if (!currentCache.figureCaptionTranslations) currentCache.figureCaptionTranslations = {};
+    currentCache.figureCaptionTranslations[fig.id] = {
+      lang: targetLang,
+      titleText: titleRes.translatedText || '',
+      captionText: captionRes.translatedText || '',
+    };
+    hiddenFigTransIds.delete(fig.id);
+    await savePaperCache(currentCache);
+    renderFiguresPane();
+  } catch (err) {
+    showBanner(`❌ 图注翻译失败：${(err as Error).message || err}`, { error: true });
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🌐 翻译图注';
+    }
+  }
 }
 
 async function analyzeSingleFigure(figureId: string, batchMode = false): Promise<void> {
@@ -1810,9 +2029,8 @@ function renderSpreadsheetPreviewHtml(attId: string, parsed: ParsedAttachmentRec
 function renderAttachmentsPane() {
   const listEl = document.getElementById('attachments-list');
   const badgeEl = document.getElementById('attachments-summary-badge');
-  const accCard = document.getElementById('accessions-card');
   const qaChk = document.getElementById('chk-include-att-qa') as HTMLInputElement | null;
-  if (!listEl || !badgeEl || !accCard || !currentPaper || !currentCache) return;
+  if (!listEl || !badgeEl || !currentPaper || !currentCache) return;
 
   updateTabBadges();
   if (qaChk) {
@@ -1820,7 +2038,6 @@ function renderAttachmentsPane() {
   }
 
   const atts = currentPaper.attachments || [];
-  const accs = currentPaper.accessions || [];
   const parsedMap = currentCache.parsedAttachments || {};
 
   const prCount = atts.filter((a) => a.category === 'peer_review').length;
@@ -1965,45 +2182,233 @@ function renderAttachmentsPane() {
     });
   });
 
-  // Render Database Accessions & Availability Statements
-  const hasExtras =
-    accs.length > 0 ||
-    Boolean(currentPaper.dataAvailabilityText) ||
-    Boolean(currentPaper.codeAvailabilityText) ||
-    Boolean(currentPaper.peerReviewHtmlText);
+  renderReferencesSection();
+}
 
-  if (!hasExtras) {
-    accCard.classList.add('hidden');
-  } else {
-    accCard.classList.remove('hidden');
-    const accChips =
-      accs.length > 0
-        ? `<div class="chip-row" style="margin:6px 0 8px 0;">${accs
-            .map(
-              (a) =>
-                `<a class="accession-chip" href="${escapeHtml(a.url)}" target="_blank" rel="noopener">🧬 ${escapeHtml(a.database)}: ${escapeHtml(a.accession)} ↗</a>`
-            )
-            .join('')}</div>`
+function getFilteredReferences() {
+  const allRefs = currentPaper?.references || [];
+  const q = refSearchQuery.trim().toLowerCase();
+  return allRefs.filter((r) => {
+    if (refScopeFilter === 'intro' && !r.citedInIntro) return false;
+    if (!q) return true;
+    const idxMatch = String(r.index) === q || `[${r.index}]`.includes(q);
+    const haystack = `${r.title || ''} ${r.firstAuthor || ''} ${r.journal || ''} ${r.year || ''} ${r.doi || ''} ${r.rawText || ''}`.toLowerCase();
+    return idxMatch || haystack.includes(q);
+  });
+}
+
+function renderReferencesSection() {
+  const listEl = document.getElementById('references-list');
+  const badgeEl = document.getElementById('ref-count-badge');
+  if (!listEl || !badgeEl || !currentPaper || !currentCache) return;
+
+  const allRefs = currentPaper.references || [];
+  const filtered = getFilteredReferences();
+  const introCount = allRefs.filter((r) => r.citedInIntro).length;
+
+  badgeEl.textContent =
+    allRefs.length > 0
+      ? `共 ${allRefs.length} 篇（显示 ${filtered.length}${introCount > 0 ? ` · 引言 ${introCount}` : ''}）`
+      : '0 篇';
+
+  if (allRefs.length === 0) {
+    listEl.innerHTML =
+      '<div class="empty-hint">当前网页暂未解析到参考文献列表（提示：部分期刊将 References 折叠在页尾，可向下滚动网页后点顶部「🔄 抓取」重试；数据可用性编号已统一移至「方法拆解」模块）。</div>';
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="empty-hint">没有匹配当前搜索/筛选条件的参考文献。</div>';
+    return;
+  }
+
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+
+  listEl.innerHTML = filtered
+    .map((ref) => {
+      const extUrl = buildReferenceExternalUrl(ref);
+      const displayTitle = (ref.title || ref.rawText || `Reference ${ref.index}`).trim();
+      const metaParts = [ref.firstAuthor, ref.journal, ref.year].filter(Boolean).map((x) => escapeHtml(String(x)));
+      const cachedTrans = currentCache!.referenceTranslations?.[ref.refId];
+      const hasTrans = Boolean(cachedTrans && cachedTrans.lang === targetLang && cachedTrans.text);
+      const isTransLoading = translatingRefIds.has(ref.refId);
+
+      const cachedSummary = currentCache!.referenceSummaries?.[ref.refId];
+      const isSumLoading = summarizingRefIds.has(ref.refId);
+
+      const transHtml = hasTrans
+        ? `<div class="ref-trans-line">🌐 ${escapeHtml(cachedTrans!.text)}</div>`
         : '';
 
-    const prTextHtml = currentPaper.peerReviewHtmlText
-      ? `<p class="md-p"><strong>Peer Review 说明：</strong>${escapeHtml(currentPaper.peerReviewHtmlText)}</p>`
-      : '';
-    const daTextHtml = currentPaper.dataAvailabilityText
-      ? `<p class="md-p"><strong>Data Availability：</strong>${escapeHtml(currentPaper.dataAvailabilityText)}</p>`
-      : '';
-    const caTextHtml = currentPaper.codeAvailabilityText
-      ? `<p class="md-p"><strong>Code Availability：</strong>${escapeHtml(currentPaper.codeAvailabilityText)}</p>`
-      : '';
+      const summaryHtml = cachedSummary?.summary
+        ? `<div class="ref-summary-box">
+            <div class="ref-summary-meta">📖 摘要解读 · 来源：${escapeHtml(cachedSummary.source || 'Context')}${
+              typeof cachedSummary.citedByCount === 'number' ? ` · 被引 ${cachedSummary.citedByCount}` : ''
+            }</div>
+            <div>${escapeHtml(cachedSummary.summary)}</div>
+            ${
+              cachedSummary.abstract
+                ? `<details class="ref-abstract-details">
+                    <summary>查看英文原摘要 (${cachedSummary.abstract.length} 字符)</summary>
+                    <div class="ref-abstract-body">${escapeHtml(cachedSummary.abstract)}</div>
+                  </details>`
+                : ''
+            }
+          </div>`
+        : '';
 
-    accCard.innerHTML = `
-      <div class="section-subtitle">🧬 公共数据库编号 & 数据/代码声明</div>
-      ${accChips}
-      <details class="fig-caption-details" style="padding:4px 0;background:transparent;">
-        <summary>查看原文 Data / Code / Peer Review 声明</summary>
-        <div class="fig-caption-body">${prTextHtml}${daTextHtml}${caTextHtml}</div>
-      </details>
-    `;
+      return `
+        <div class="ref-card" data-ref-card="${escapeHtml(ref.refId)}">
+          <div class="ref-card-head">
+            <span class="ref-num-badge">[${ref.index}]</span>
+            <div class="ref-link-wrap">
+              <a class="ref-title-link" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener" title="新窗口打开该参考文献">${escapeHtml(displayTitle)} ↗</a>
+              <div class="ref-meta-line">
+                ${metaParts.length > 0 ? `<span>${metaParts.join(' · ')}</span>` : ''}
+                ${ref.doi ? `<span>DOI: ${escapeHtml(ref.doi)}</span>` : ''}
+                ${ref.citedInIntro ? '<span class="ref-intro-pill">Intro</span>' : ''}
+              </div>
+              <div class="ref-actions">
+                <button type="button" class="mini-btn" data-ref-trans="${escapeHtml(ref.refId)}" ${isTransLoading ? 'disabled' : ''}>
+                  ${isTransLoading ? '⏳ 译中' : hasTrans ? '🔄 重译' : '🌐 翻译'}
+                </button>
+                <button type="button" class="mini-btn primary" data-ref-summary="${escapeHtml(ref.refId)}" ${isSumLoading ? 'disabled' : ''}>
+                  ${isSumLoading ? '⏳ 解读中' : cachedSummary?.summary ? '🔄 重读摘要' : '📖 摘要解读'}
+                </button>
+                <a class="mini-btn" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener">↗ 打开文献</a>
+              </div>
+              ${transHtml}
+              ${summaryHtml}
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('[data-ref-trans]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const refId = btn.getAttribute('data-ref-trans');
+      if (refId) translateSingleReference(refId);
+    });
+  });
+
+  listEl.querySelectorAll('[data-ref-summary]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const refId = btn.getAttribute('data-ref-summary');
+      if (refId) summarizeReferenceItem(refId);
+    });
+  });
+}
+
+async function translateSingleReference(refId: string) {
+  if (!currentPaper || !currentCache) return;
+  const ref = currentPaper.references.find((r) => r.refId === refId);
+  if (!ref) return;
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const sourceText = (ref.title || ref.rawText || '').trim();
+  if (!sourceText) return;
+
+  translatingRefIds.add(refId);
+  renderReferencesSection();
+  try {
+    const res = await translateSingleText(sourceText, targetLang, currentSettings);
+    if (!currentCache.referenceTranslations) currentCache.referenceTranslations = {};
+    currentCache.referenceTranslations[refId] = {
+      lang: targetLang,
+      text: res.translatedText,
+    };
+    await savePaperCache(currentCache);
+  } catch (err) {
+    showBanner(`❌ 参考文献 [${ref.index}] 翻译失败：${(err as Error).message || err}`, { error: true });
+  } finally {
+    translatingRefIds.delete(refId);
+    renderReferencesSection();
+  }
+}
+
+async function batchTranslateVisibleReferences() {
+  if (!currentPaper || !currentCache) return;
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const filtered = getFilteredReferences();
+  const pending = filtered
+    .filter((r) => {
+      const cached = currentCache!.referenceTranslations?.[r.refId];
+      return !cached || cached.lang !== targetLang || !cached.text;
+    })
+    .slice(0, 25);
+
+  if (pending.length === 0) {
+    showBanner('✅ 当前可见参考文献均已翻译（如需重译请点单条「重译」）。');
+    return;
+  }
+
+  const btn = document.getElementById('btn-ref-batch-translate') as HTMLButtonElement | null;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ 翻译中 (${pending.length})...`;
+  }
+  showBanner(`🌐 正在批量翻译 ${pending.length} 条参考文献标题...`);
+  try {
+    const translatedList = await translateBatchTexts(
+      pending.map((r) => (r.title || r.rawText || '').trim()),
+      targetLang,
+      currentSettings
+    );
+    if (!currentCache.referenceTranslations) currentCache.referenceTranslations = {};
+    pending.forEach((r, idx) => {
+      const t = translatedList[idx];
+      if (t) {
+        currentCache!.referenceTranslations![r.refId] = { lang: targetLang, text: t };
+      }
+    });
+    await savePaperCache(currentCache);
+    renderReferencesSection();
+    showBanner(`✅ 已完成 ${pending.length} 条参考文献标题翻译并缓存！`);
+  } catch (err) {
+    showBanner(`❌ 批量翻译参考文献失败：${(err as Error).message || err}`, { error: true });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🌐 批量翻译';
+    }
+  }
+}
+
+async function summarizeReferenceItem(refId: string) {
+  if (!currentPaper || !currentCache) return;
+  if (!ensureApiKeyOrOpenSettings()) return;
+  const ref = currentPaper.references.find((r) => r.refId === refId);
+  if (!ref) return;
+
+  summarizingRefIds.add(refId);
+  renderReferencesSection();
+  showBanner(`📖 正在拉取 [${ref.index}] 真实摘要并生成中文解读...`);
+  try {
+    const meta = await fetchReferenceRealAbstract(ref);
+    const citing = findCitingSentencesInPaper(currentPaper, ref.index, 3);
+    const summary = await streamLlmCompletion({
+      settings: currentSettings,
+      paperKey: currentPaper.cacheKey,
+      temperature: 0.25,
+      messages: buildReferenceSummaryMessages(currentPaper, ref, meta.abstract, citing),
+    });
+
+    if (!currentCache.referenceSummaries) currentCache.referenceSummaries = {};
+    currentCache.referenceSummaries[refId] = {
+      summary: summary.trim(),
+      abstract: meta.abstract || undefined,
+      citedByCount: meta.citedByCount,
+      source: meta.source,
+      updatedAt: Date.now(),
+    };
+    await savePaperCache(currentCache);
+    showBanner(`✅ 已完成参考文献 [${ref.index}] 摘要解读（来源：${meta.source}）。`);
+  } catch (err) {
+    showBanner(`❌ 参考文献 [${ref.index}] 解读失败：${(err as Error).message || err}`, { error: true });
+  } finally {
+    summarizingRefIds.delete(refId);
+    renderReferencesSection();
   }
 }
 
@@ -3536,6 +3941,51 @@ async function init() {
     });
   });
 
+  // Top bar collapse / expand & drag handle
+  $('btn-toggle-topbar').addEventListener('click', () => {
+    setTopbarMode(currentTopbarMode === 'normal' ? 'compact' : 'normal');
+  });
+  $('btn-expand-topbar').addEventListener('click', () => setTopbarMode('normal'));
+  $('sel-compact-tab').addEventListener('change', (e) => {
+    const tab = (e.target as HTMLSelectElement).value as typeof activeTabName;
+    if (tab) switchTab(tab);
+  });
+
+  const dragHandle = $('workspace-drag-handle');
+  let dragStartY: number | null = null;
+  let dragMoved = false;
+  dragHandle.addEventListener('pointerdown', (e) => {
+    dragStartY = e.clientY;
+    dragMoved = false;
+    dragHandle.classList.add('dragging');
+    dragHandle.setPointerCapture?.(e.pointerId);
+  });
+  dragHandle.addEventListener('pointermove', (e) => {
+    if (dragStartY === null) return;
+    if (Math.abs(e.clientY - dragStartY) > 6) dragMoved = true;
+  });
+  const finishDrag = (e: PointerEvent) => {
+    if (dragStartY === null) return;
+    const dy = e.clientY - dragStartY;
+    dragStartY = null;
+    dragHandle.classList.remove('dragging');
+    if (!dragMoved || Math.abs(dy) < 8) {
+      setTopbarMode(currentTopbarMode === 'normal' ? 'compact' : 'normal');
+      return;
+    }
+    if (dy <= -95) {
+      setTopbarMode('fullscreen');
+    } else if (dy <= -30) {
+      setTopbarMode(currentTopbarMode === 'normal' ? 'compact' : 'fullscreen');
+    } else if (dy >= 95) {
+      setTopbarMode('normal');
+    } else if (dy >= 30) {
+      setTopbarMode(currentTopbarMode === 'fullscreen' ? 'compact' : 'normal');
+    }
+  };
+  dragHandle.addEventListener('pointerup', finishDrag);
+  dragHandle.addEventListener('pointercancel', finishDrag);
+
   // Top bar & stop button
   $('btn-refresh-paper').addEventListener('click', () => refreshPaperFromActiveTab());
   $('btn-open-settings').addEventListener('click', openSettingsModal);
@@ -3699,7 +4149,31 @@ async function init() {
     const targets = unanalyzed.length > 0 ? unanalyzed : getFilteredParagraphs();
     analyzeParagraphBatches(targets);
   });
+  $('btn-batch-translate-paragraphs').addEventListener('click', batchTranslateCurrentSection);
   $('chk-inline-webpage').addEventListener('change', syncInlineWebpageAnnotations);
+
+  // Tab 6: References search, scope filter, batch translate & fullscreen
+  $('ref-search-input').addEventListener('input', (e) => {
+    refSearchQuery = (e.target as HTMLInputElement).value || '';
+    renderReferencesSection();
+  });
+  document.querySelectorAll('#ref-scope-chips [data-ref-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      refScopeFilter = (btn.getAttribute('data-ref-scope') as 'all' | 'intro') || 'all';
+      document.querySelectorAll('#ref-scope-chips [data-ref-scope]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-ref-scope') === refScopeFilter);
+      });
+      renderReferencesSection();
+    });
+  });
+  $('btn-ref-batch-translate').addEventListener('click', batchTranslateVisibleReferences);
+  $('btn-ref-fullscreen').addEventListener('click', () => {
+    const nextMode: TopbarMode = currentTopbarMode === 'fullscreen' ? 'normal' : 'fullscreen';
+    setTopbarMode(nextMode);
+    if (nextMode === 'fullscreen') {
+      document.getElementById('references-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
 
   // Tab 3
   $('btn-batch-figures').addEventListener('click', analyzeAllFiguresBatch);

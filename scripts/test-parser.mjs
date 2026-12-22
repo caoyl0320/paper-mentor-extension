@@ -1346,5 +1346,83 @@ try {
   fs.rmSync(tmpStorageTestPath, { force: true });
 }
 
+// 5. References helpers & v0.5 layout/dedup assertions
+const spHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.html'), 'utf8');
+for (const reqId of [
+  'id="btn-toggle-topbar"',
+  'id="topbar-compact-bar"',
+  'id="workspace-drag-handle"',
+  'id="btn-batch-translate-paragraphs"',
+  'id="references-section"',
+  'id="ref-search-input"',
+  'id="btn-ref-batch-translate"',
+  'id="btn-ref-fullscreen"',
+]) {
+  if (!spHtml.includes(reqId)) {
+    throw new Error(`sidepanel.html missing expected element ${reqId}`);
+  }
+}
+if (spHtml.includes('id="accessions-card"')) {
+  throw new Error('sidepanel.html still contains duplicated #accessions-card in attachments tab');
+}
+
+const tmpRefsTestPath = path.join(process.cwd(), 'scripts', '.tmp-refs-test.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/references.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpRefsTestPath,
+  });
+  const {
+    buildReferenceExternalUrl,
+    reconstructOpenAlexAbstract,
+    findCitingSentencesInPaper,
+  } = await import(pathToFileURL(tmpRefsTestPath).href + `?t=${Date.now()}`);
+
+  if (buildReferenceExternalUrl({ index: 1, refId: 'r1', rawText: 'x', title: 'T', url: 'https://nature.com/a', doi: '10.1038/x', citedInIntro: true }) !== 'https://nature.com/a') {
+    throw new Error('Expected explicit URL priority');
+  }
+  if (buildReferenceExternalUrl({ index: 2, refId: 'r2', rawText: 'x', title: 'T', doi: '10.1038/s41467-026-69375-3', citedInIntro: false }) !== 'https://doi.org/10.1038/s41467-026-69375-3') {
+    throw new Error('Expected DOI URL priority');
+  }
+  if (buildReferenceExternalUrl({ index: 3, refId: 'r3', rawText: 'x', title: 'T', pmid: '12345678', citedInIntro: false }) !== 'https://pubmed.ncbi.nlm.nih.gov/12345678/') {
+    throw new Error('Expected PubMed URL priority');
+  }
+  if (!buildReferenceExternalUrl({ index: 4, refId: 'r4', rawText: 'Fallback Paper Title', title: 'PARP1 HPF1', citedInIntro: false }).includes('scholar.google.com/scholar?q=PARP1')) {
+    throw new Error('Expected Google Scholar fallback URL');
+  }
+
+  const rebuilt = reconstructOpenAlexAbstract({ PARP1: [0], binds: [1], nicked: [2], DNA: [3], rapidly: [4] });
+  if (rebuilt !== 'PARP1 binds nicked DNA rapidly') {
+    throw new Error('reconstructOpenAlexAbstract mismatch: ' + rebuilt);
+  }
+
+  const syntheticPaper = {
+    paragraphs: [
+      {
+        id: 'p1',
+        index: 1,
+        sectionTitle: 'Introduction',
+        sectionCategory: 'intro',
+        text: 'PARP1 is a key DNA damage sensor across eukaryotes. HPF1 forms a joint active site with PARP1 to enable serine ADP-ribosylation9,10,11. Earlier cryo-EM studies revealed partial dynamics [15].',
+        referencedFigures: [],
+      },
+    ],
+  };
+  const cites10 = findCitingSentencesInPaper(syntheticPaper, 10, 3);
+  const cites15 = findCitingSentencesInPaper(syntheticPaper, 15, 3);
+  if (cites10.length !== 1 || !cites10[0].includes('HPF1 forms a joint active site')) {
+    throw new Error('findCitingSentencesInPaper failed Nature superscript match: ' + JSON.stringify(cites10));
+  }
+  if (cites15.length !== 1 || !cites15[0].includes('Earlier cryo-EM studies')) {
+    throw new Error('findCitingSentencesInPaper failed bracket match: ' + JSON.stringify(cites15));
+  }
+  console.log('v0.5 references helpers & collapsible/dedup layout tests passed');
+} finally {
+  fs.rmSync(tmpRefsTestPath, { force: true });
+}
+
 console.log('\nALL v0.5 TESTS PASSED!');
 

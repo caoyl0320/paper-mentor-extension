@@ -172,6 +172,14 @@ export interface VoiceChatTurn {
   openFigureId?: string;
 }
 
+export interface ReferenceSummaryCacheItem {
+  summary: string;
+  abstract?: string;
+  citedByCount?: number;
+  source?: string; // 'OpenAlex' | 'PubMed' | 'Context'
+  updatedAt: number;
+}
+
 export interface PaperAnalysisCache {
   cacheKey: string;
   title: string;
@@ -188,6 +196,10 @@ export interface PaperAnalysisCache {
   includeAttachmentsInQa?: boolean;
   pptDeck?: PptDeckSpec;
   methodsBreakdown?: MethodsBreakdownSpec;
+  paragraphTranslations?: Record<string, { lang: string; text: string }>;
+  figureCaptionTranslations?: Record<string, { lang: string; captionText: string; titleText?: string }>;
+  referenceTranslations?: Record<string, { lang: string; text: string }>;
+  referenceSummaries?: Record<string, ReferenceSummaryCacheItem>;
 }
 
 export interface PaperReference {

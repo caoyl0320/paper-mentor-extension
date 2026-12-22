@@ -19,6 +19,7 @@
           </div>
         </div>
         <div class="top-actions">
+          <button type="button" id="btn-toggle-topbar" class="icon-btn" title="折叠顶部功能栏以扩大阅读空间">▲ 收起</button>
           <button type="button" id="btn-refresh-paper" class="icon-btn" title="重新抓取当前网页论文">🔄 抓取</button>
           <button type="button" id="btn-open-settings" class="icon-btn settings-btn" title="配置大模型 API Key">⚙️ 设置</button>
         </div>
@@ -135,7 +136,32 @@
           </button>
         </div>
       </nav>
+
+      <!-- Compact / Fullscreen Restore Bar -->
+      <div id="topbar-compact-bar" class="topbar-compact-bar hidden">
+        <div class="compact-bar-left">
+          <span class="compact-logo">🧬</span>
+          <select id="sel-compact-tab" class="compact-tab-select" title="快速切换功能模块">
+            <option value="overview">全文概览</option>
+            <option value="paragraphs">逐段精讲</option>
+            <option value="figures">图表解析</option>
+            <option value="methods">方法拆解</option>
+            <option value="attachments">附件 &amp; 参考文献</option>
+            <option value="voice">问导师</option>
+            <option value="citations">引文网络</option>
+            <option value="annotations">在线笔记</option>
+            <option value="bookmarks">收藏夹</option>
+            <option value="export">汇报导出</option>
+          </select>
+        </div>
+        <button type="button" id="btn-expand-topbar" class="compact-expand-btn" title="展开顶部论文信息与 2×5 功能键">▼ 展开功能栏</button>
+      </div>
     </header>
+
+    <!-- Bottom-Sheet Style Drag Handle (drag up to collapse/expand content area, click to toggle) -->
+    <div class="workspace-drag-handle" id="workspace-drag-handle" title="按住向上拖动可覆盖顶部功能栏扩大空间，单击切换折叠">
+      <span class="drag-pill"></span>
+    </div>
 
     <!-- Global Error / Info Banner -->
     <div id="status-banner" class="status-banner hidden">
@@ -166,6 +192,7 @@
           <div id="section-filters" class="chip-row"></div>
           <div class="para-controls">
             <button type="button" id="btn-batch-paragraphs" class="primary-btn btn-sm">🚀 批量拆解当前章节</button>
+            <button type="button" id="btn-batch-translate-paragraphs" class="secondary-btn btn-sm" title="按顶部目标语种批量翻译当前章节段落并缓存">🌐 批量翻译当前章</button>
             <label class="inline-toggle" title="将已拆解的中文导师批注直接插入到左侧英文网页每个段落下方">
               <input type="checkbox" id="chk-inline-webpage" />
               <span>📌 嵌入网页正文对照读</span>
@@ -293,7 +320,28 @@
           </div>
         </div>
         <div id="attachments-list" class="attachments-list"></div>
-        <div id="accessions-card" class="action-card hidden"></div>
+
+        <!-- References Section (replaces duplicated Data Availability, which is unified under Methods Breakdown) -->
+        <div id="references-section" class="action-card ref-section-card">
+          <div class="ref-header-row">
+            <div class="ref-header-left">
+              <span class="section-subtitle" style="margin:0;">📚 参考文献（References）</span>
+              <span id="ref-count-badge" class="badge badge-slate">0 篇</span>
+            </div>
+            <div class="ref-header-actions">
+              <button type="button" id="btn-ref-batch-translate" class="secondary-btn btn-xs" title="批量翻译当前筛选出的参考文献标题（单次最多25条）">🌐 批量翻译</button>
+              <button type="button" id="btn-ref-fullscreen" class="ghost-btn btn-xs" title="占满整个右侧面板阅读参考文献">⤢ 占屏</button>
+            </div>
+          </div>
+          <div class="ref-filter-row">
+            <input type="search" id="ref-search-input" class="field-input" placeholder="🔍 搜索编号（如 15）、关键词（如 HPF1）或期刊..." />
+            <div id="ref-scope-chips" class="chip-row">
+              <button type="button" class="chip active" data-ref-scope="all">全部</button>
+              <button type="button" class="chip" data-ref-scope="intro">仅引言引用</button>
+            </div>
+          </div>
+          <div id="references-list" class="ref-list"></div>
+        </div>
       </section>
 
       <!-- TAB: Methods Breakdown (Reagents Table + Instruments + Executable SOP) -->

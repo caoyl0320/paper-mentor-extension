@@ -269,7 +269,10 @@ export async function translateSingleText(
     }
     throw new Error('Empty Google translation');
   } catch (err) {
-    if (settings?.apiKey?.trim()) {
+    const canUseLlm =
+      Boolean(settings?.apiKey?.trim()) ||
+      (settings?.authMode === 'hosted_trial' && Boolean(settings?.hostedProxyUrl?.trim()));
+    if (canUseLlm && settings) {
       const llmRes = await translateViaLlm(trimmed, targetLang, settings);
       setCache(cacheKey, llmRes);
       return llmRes;
