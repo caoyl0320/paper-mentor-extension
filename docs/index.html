@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PaperMentor v0.6 研读导师 · 下载与安装指南</title>
+  <style>
+    :root {
+      --primary: #0d9488;
+      --primary-dark: #0f766e;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(180deg, #f0fdfa 0%, var(--bg) 320px);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .container { max-width: 880px; margin: 0 auto; padding: 36px 20px 64px; }
+    .hero {
+      text-align: center;
+      padding: 36px 24px 28px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary-dark);
+      background: #ccfbf1;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 10px; font-size: 30px; letter-spacing: -0.02em; }
+    .subtitle { margin: 0 auto 24px; max-width: 640px; color: var(--muted); font-size: 15.5px; }
+    .cta-row { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 13px 24px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%);
+      color: #ffffff;
+      box-shadow: 0 8px 20px rgba(13, 148, 136, 0.28);
+    }
+    .btn-secondary {
+      background: #f1f5f9;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .meta-note { margin-top: 14px; font-size: 12.5px; color: #64748b; }
+    .card {
+      margin-top: 22px;
+      padding: 24px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+    h2 { margin: 0 0 14px; font-size: 19px; }
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .step {
+      padding: 14px 16px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .step-num {
+      display: inline-flex;
+      width: 26px;
+      height: 26px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      margin-bottom: 8px;
+    }
+    .step h3 { margin: 0 0 4px; font-size: 15px; }
+    .step p { margin: 0; font-size: 13.5px; color: var(--muted); }
+    code {
+      background: #e2e8f0;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      color: #0f172a;
+    }
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+    .feat {
+      padding: 12px 14px;
+      background: #f8fafc;
+      border-left: 3px solid var(--primary);
+      border-radius: 0 8px 8px 0;
+      font-size: 13.5px;
+    }
+    .feat strong { display: block; margin-bottom: 3px; }
+    .footer { margin-top: 26px; text-align: center; font-size: 12.5px; color: #64748b; }
+    .footer a { color: var(--primary-dark); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="hero">
+      <div class="badge">PaperMentor v0.6.0 · 全学科顶刊精读 Chrome / Edge 插件</div>
+      <h1>🧬 研读导师 PaperMentor</h1>
+      <p class="subtitle">
+        打开任意学术期刊网页，右侧一键生成 <strong>全文概览、逐段精讲、图表解析、方法拆解（含数据/试剂直链）、参考文献翻译与真实摘要解读、动态全 Figure 学术汇报 PPT</strong>。
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/caoyl0320/paper-mentor-extension/releases/download/v0.6.0/PaperMentor-v0.6.0-chrome.zip">
+          ⬇️ 立即下载插件安装包 (.zip)
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/caoyl0320/paper-mentor-extension/releases/tag/v0.6.0" target="_blank" rel="noopener">
+          📦 查看 Release 详情
+        </a>
+      </div>
+      <div class="meta-note">
+        支持 Chrome / Edge / Brave / Arc 等 Chromium 内核浏览器 · 零 API Key 泄露 · 安装包已内置构建产物，下载解压即可加载
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>🚀 3 步快速安装与试用（约 30 秒）</h2>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <h3>下载并解压</h3>
+          <p>点击上方按钮下载 <code>PaperMentor-v0.6.0-chrome.zip</code>，右键解压到本地固定文件夹（不要解压完就删）。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <h3>开启开发者模式</h3>
+          <p>在 Chrome 地址栏输入 <code>chrome://extensions/</code>（Edge 输入 <code>edge://extensions/</code>），打开右上角 <strong>开发者模式</strong>。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <h3>加载插件文件夹</h3>
+          <p>点击左上角 <strong>「加载已解压的扩展程序」</strong>，选中解压出来的文件夹即可在右上角固定使用！</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>✨ v0.6 核心亮点</h2>
+      <div class="features">
+        <div class="feat"><strong>🌍 全学科期刊适配</strong>覆盖生科、化学、材料、临床医学、物理、计算机（Nature / Cell / Science / ACS / RSC / NEJM / Lancet / JAMA / APS / IEEE / ACM / PLOS / JBC / arXiv 等）。</div>
+        <div class="feat"><strong>📚 参考文献精准定位 + 译摘</strong>输入编号回车直接定位闪烁高亮；标题与 <em>OpenAlex/PubMed 真实英文摘要</em> 均可一键翻译并生成中文解读。</div>
+        <div class="feat"><strong>🌐 处处可翻译（42 语种）</strong>逐段精讲、图表完整 Legend、参考文献标题与摘要、左侧网页划词与双语对照均支持即时翻译缓存。</div>
+        <div class="feat"><strong>🧪 方法拆解 + 数据/试剂直链</strong>EMDB / PDB / GEO / EMPIAR 编号与商业试剂货号一键新窗口直达，支持导出 CSV / Markdown。</div>
+        <div class="feat"><strong>🎞️ 动态全 Figure 学术 PPT</strong>自动按主图 + 对应附图生成全套幻灯片、通讯作者履历照片与每页讲稿备注，导出标准 <code>.pptx</code>。</div>
+        <div class="feat"><strong>🧹 无限缓存与折叠空间</strong>已解除 Chrome 10MB 缓存上限并支持一键管理；顶栏三档拖拽折叠释放几乎 100% 阅读空间。</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>🔑 如何使用 AI 分析功能？</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;">
+        点击插件右上角 <strong>「⚙️ 设置」</strong>：<br />
+        • <strong>自填 API Key 模式</strong>：填入你的 DeepSeek / Qwen / Gemini / OpenAI Key（仅保存在你本地浏览器，绝不上传第三方）。<br />
+        • <strong>免 Key 体验 / 授权模式</strong>：若分享者提供了代理地址，可直接免 Key 免费体验 <strong>3 篇论文</strong>（同一篇论文反复使用各功能仅计 1 篇），超过后输入内测口令或订阅授权码即可继续。
+      </p>
+    </section>
+
+    <footer class="footer">
+      PaperMentor v0.6.0 · <a href="https://github.com/caoyl0320/paper-mentor-extension" target="_blank" rel="noopener">GitHub 仓库</a> · <a href="https://github.com/caoyl0320/paper-mentor-extension/issues/new" target="_blank" rel="noopener">问题反馈与建议</a>
+    </footer>
+  </main>
+</body>
+</html>

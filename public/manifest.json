@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "PaperMentor 研读导师 v0.5 · 科研流程化精读与学术汇报工作台",
-  "short_name": "PaperMentor v0.5",
-  "version": "0.5.0",
-  "description": "科研流程化顶刊精读工作台：2×5 流程箭头导航、方法拆解（试剂清单+可执行SOP）、动态全Figure学术PPT（含通讯作者照片/履历/链接与逐页讲稿）、EndNote/Zotero一键导出、PDF阅读器默认无遮挡批注、42语种翻译（含生物缩写防误翻）、IF徽章、Sci-Hub、收藏夹与引文神经网络。",
+  "name": "PaperMentor 研读导师 v0.6 · 全学科科研精读与学术汇报工作台",
+  "short_name": "PaperMentor v0.6",
+  "version": "0.6.0",
+  "description": "全学科顶刊精读工作台：适配生科/化学/材料/医学/物理/CS 全球主流期刊，支持精准文献搜索跳转、英文原摘要一键翻译、段落/图注即时翻译、顶栏三档拖拽折叠、方法拆解（含数据/试剂超链接）、动态全Figure学术PPT、本地缓存管理、免Key 3篇试用与会员续费反馈。",
   "permissions": [
     "sidePanel",
     "storage",

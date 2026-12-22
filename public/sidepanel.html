@@ -20,7 +20,7 @@
         </div>
         <div class="top-actions">
           <button type="button" id="btn-toggle-topbar" class="icon-btn" title="折叠顶部功能栏以扩大阅读空间">▲ 收起</button>
-          <button type="button" id="btn-refresh-paper" class="icon-btn" title="重新抓取当前网页论文">🔄 抓取</button>
+          <button type="button" id="btn-refresh-paper" class="icon-btn" title="重新抓取当前网页正文、图表与参考文献（适合懒加载页面或切文后同步）">🔄</button>
           <button type="button" id="btn-open-settings" class="icon-btn settings-btn" title="配置大模型 API Key">⚙️ 设置</button>
         </div>
       </div>
@@ -334,7 +334,8 @@
             </div>
           </div>
           <div class="ref-filter-row">
-            <input type="search" id="ref-search-input" class="field-input" placeholder="🔍 搜索编号（如 15）、关键词（如 HPF1）或期刊..." />
+            <input type="search" id="ref-search-input" class="field-input" placeholder="🔍 输入编号（如 16）回车定位，或搜关键词/期刊..." />
+            <button type="button" id="btn-ref-search-go" class="primary-btn btn-xs" title="精准定位并高亮跳转">定位</button>
             <div id="ref-scope-chips" class="chip-row">
               <button type="button" class="chip active" data-ref-scope="all">全部</button>
               <button type="button" class="chip" data-ref-scope="intro">仅引言引用</button>
@@ -609,6 +610,26 @@
 
           <label class="field-label mt-6">可选：EasyScholar SecretKey（留空也能查内置表与 OpenAlex 2yr-IF）</label>
           <input type="password" id="cfg-easyscholar-key" class="field-input" placeholder="填写后可自动拉取官方最新中科院分区与精确 JCR IF" autocomplete="off" />
+
+          <hr class="divider" />
+          <div class="settings-extra-card">
+            <div class="section-subtitle" style="margin-bottom:4px;">🧹 本地缓存管理（已解除 Chrome 10MB 限制）</div>
+            <div class="settings-extra-row">
+              <span id="cache-usage-text" class="field-help" style="margin:0;">正在统计本地缓存占用...</span>
+              <button type="button" id="btn-clear-all-ai-cache" class="ghost-btn btn-xs" style="color:#dc2626;">🗑️ 清空 AI 缓存</button>
+            </div>
+            <div class="field-help" style="margin-top:4px;">注：仅清理 AI 生成缓存与临时图，<b>你的个人划线备注、收藏夹和设置 100% 保留</b>。</div>
+          </div>
+
+          <div class="settings-extra-card mt-8">
+            <div class="section-subtitle" style="margin-bottom:6px;">👑 会员续费 &amp; 💬 反馈建议</div>
+            <div class="btn-row" style="flex-wrap:wrap;gap:6px;">
+              <button type="button" id="btn-open-renewal" class="primary-btn btn-xs">👑 立即续费 / 获取授权码 ↗</button>
+              <button type="button" id="btn-jump-license" class="secondary-btn btn-xs">🔑 输入授权码</button>
+              <button type="button" id="btn-open-feedback" class="secondary-btn btn-xs">🐛 反馈 Bug / 建议 ↗</button>
+              <button type="button" id="btn-copy-contact" class="ghost-btn btn-xs">📧 复制联系方式</button>
+            </div>
+          </div>
 
           <div id="cfg-test-result" class="test-result hidden"></div>
         </div>

@@ -5,10 +5,10 @@ import path from 'node:path';
 const rootDir = process.cwd();
 const distDir = path.join(rootDir, 'dist');
 const releaseDir = path.join(rootDir, 'release');
-const zipPath = path.join(releaseDir, 'PaperMentor-v0.5-beta.zip');
+const zipPath = path.join(releaseDir, 'PaperMentor-v0.6.0-chrome.zip');
 const proxyUrl = (process.env.PM_PROXY_URL || '').trim().replace(/\/+$/, '');
 
-console.log('=== PaperMentor v0.5 内测版打包工具 ===');
+console.log('=== PaperMentor v0.6 安装包打包工具 ===');
 if (proxyUrl) {
   console.log(`预置代理地址: ${proxyUrl}`);
 } else {

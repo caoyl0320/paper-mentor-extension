@@ -175,6 +175,7 @@ export interface VoiceChatTurn {
 export interface ReferenceSummaryCacheItem {
   summary: string;
   abstract?: string;
+  abstractTranslation?: { lang: string; text: string };
   citedByCount?: number;
   source?: string; // 'OpenAlex' | 'PubMed' | 'Context'
   updatedAt: number;

@@ -19,6 +19,7 @@ import {
   VoiceChatTurn,
 } from '../types/paper';
 import {
+  clearAllAiCaches,
   clearPaperCache,
   countAnnotationsForCacheKeys,
   createBookmarkFolder,
@@ -26,6 +27,7 @@ import {
   deleteBookmarkFolder,
   deletePaperAnnotation,
   getAnnotationsStorageKey,
+  getLocalCacheStats,
   loadBookmarkStore,
   loadPaperAnnotations,
   loadPaperCache,
@@ -40,7 +42,12 @@ import {
   upsertPaperAnnotation,
 } from '../lib/storage';
 import { fetchHostedQuota, fetchImageAsDataUrl, streamLlmCompletion, testApiConnection } from '../lib/llm';
-import { HOSTED_MODEL_OPTIONS, SUBSCRIPTION_PLANS } from '../config/hosted';
+import {
+  EXTENSION_VERSION,
+  HOSTED_MODEL_OPTIONS,
+  SUBSCRIPTION_PLANS,
+  SUPPORT_LINKS,
+} from '../config/hosted';
 import {
   buildAttachmentAnalysisMessages,
   buildChatQaMessages,
@@ -118,6 +125,8 @@ const hiddenFigTransIds = new Set<string>();
 const translatingParaIds = new Set<string>();
 const translatingRefIds = new Set<string>();
 const summarizingRefIds = new Set<string>();
+const translatingRefAbsIds = new Set<string>();
+const hiddenRefAbsTransIds = new Set<string>();
 let refSearchQuery = '';
 let refScopeFilter: 'all' | 'intro' = 'all';
 
@@ -2187,14 +2196,36 @@ function renderAttachmentsPane() {
 
 function getFilteredReferences() {
   const allRefs = currentPaper?.references || [];
-  const q = refSearchQuery.trim().toLowerCase();
+  const raw = refSearchQuery.trim();
+  const numOnlyMatch = raw.match(/^\[?\s*(\d+)\s*\]?$/);
+  const q = raw.toLowerCase();
+
   return allRefs.filter((r) => {
     if (refScopeFilter === 'intro' && !r.citedInIntro) return false;
-    if (!q) return true;
-    const idxMatch = String(r.index) === q || `[${r.index}]`.includes(q);
+    if (!raw) return true;
+    // Pure number query (e.g. "16" or "[16]") matches ONLY the reference index, never year "2016"
+    if (numOnlyMatch) {
+      return r.index === Number(numOnlyMatch[1]);
+    }
     const haystack = `${r.title || ''} ${r.firstAuthor || ''} ${r.journal || ''} ${r.year || ''} ${r.doi || ''} ${r.rawText || ''}`.toLowerCase();
-    return idxMatch || haystack.includes(q);
+    return haystack.includes(q);
   });
+}
+
+function jumpToMatchingReference() {
+  const inputEl = document.getElementById('ref-search-input') as HTMLInputElement | null;
+  if (inputEl) refSearchQuery = inputEl.value || '';
+  renderReferencesSection();
+  const firstCard = document.querySelector('#references-list .ref-card') as HTMLElement | null;
+  if (!firstCard) {
+    showBanner(refSearchQuery.trim() ? `未找到匹配「${refSearchQuery.trim()}」的参考文献。` : '请输入文献编号或关键词后再定位。', { error: true });
+    return;
+  }
+  firstCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  firstCard.classList.remove('ref-card-flash');
+  void firstCard.offsetWidth;
+  firstCard.classList.add('ref-card-flash');
+  window.setTimeout(() => firstCard.classList.remove('ref-card-flash'), 2000);
 }
 
 function renderReferencesSection() {
@@ -2213,12 +2244,12 @@ function renderReferencesSection() {
 
   if (allRefs.length === 0) {
     listEl.innerHTML =
-      '<div class="empty-hint">当前网页暂未解析到参考文献列表（提示：部分期刊将 References 折叠在页尾，可向下滚动网页后点顶部「🔄 抓取」重试；数据可用性编号已统一移至「方法拆解」模块）。</div>';
+      '<div class="empty-hint">当前网页暂未解析到参考文献列表（提示：部分期刊将 References 折叠在页尾，可向下滚动网页后点顶部「🔄」重试；数据可用性编号已统一移至「方法拆解」模块）。</div>';
     return;
   }
 
   if (filtered.length === 0) {
-    listEl.innerHTML = '<div class="empty-hint">没有匹配当前搜索/筛选条件的参考文献。</div>';
+    listEl.innerHTML = '<div class="empty-hint">没有匹配当前搜索/筛选条件的参考文献（若输入的是编号且不在「仅引言引用」内，可切换回「全部」）。</div>';
     return;
   }
 
@@ -2236,8 +2267,30 @@ function renderReferencesSection() {
       const cachedSummary = currentCache!.referenceSummaries?.[ref.refId];
       const isSumLoading = summarizingRefIds.has(ref.refId);
 
+      const cachedAbsTrans = cachedSummary?.abstractTranslation;
+      const hasAbsTrans = Boolean(cachedAbsTrans && cachedAbsTrans.lang === targetLang && cachedAbsTrans.text);
+      const showAbsTrans = hasAbsTrans && !hiddenRefAbsTransIds.has(ref.refId);
+      const isAbsTransLoading = translatingRefAbsIds.has(ref.refId);
+
       const transHtml = hasTrans
         ? `<div class="ref-trans-line">🌐 ${escapeHtml(cachedTrans!.text)}</div>`
+        : '';
+
+      const abstractSectionHtml = cachedSummary?.abstract
+        ? `<details class="ref-abstract-details" ${showAbsTrans ? 'open' : ''}>
+            <div class="ref-abstract-head">
+              <summary>查看英文原摘要 (${cachedSummary.abstract.length} 字符)</summary>
+              <button type="button" class="mini-btn" data-ref-abs-trans="${escapeHtml(ref.refId)}" ${isAbsTransLoading ? 'disabled' : ''}>
+                ${isAbsTransLoading ? '⏳ 译中' : showAbsTrans ? '🙈 藏译文' : '🌐 翻译摘要'}
+              </button>
+            </div>
+            <div class="ref-abstract-body">${escapeHtml(cachedSummary.abstract)}</div>
+            ${
+              showAbsTrans
+                ? `<div class="ref-abstract-trans"><span class="para-trans-label">🌐 ${escapeHtml(getLanguageLabel(targetLang))}</span>${escapeHtml(cachedAbsTrans!.text)}</div>`
+                : ''
+            }
+          </details>`
         : '';
 
       const summaryHtml = cachedSummary?.summary
@@ -2246,14 +2299,7 @@ function renderReferencesSection() {
               typeof cachedSummary.citedByCount === 'number' ? ` · 被引 ${cachedSummary.citedByCount}` : ''
             }</div>
             <div>${escapeHtml(cachedSummary.summary)}</div>
-            ${
-              cachedSummary.abstract
-                ? `<details class="ref-abstract-details">
-                    <summary>查看英文原摘要 (${cachedSummary.abstract.length} 字符)</summary>
-                    <div class="ref-abstract-body">${escapeHtml(cachedSummary.abstract)}</div>
-                  </details>`
-                : ''
-            }
+            ${abstractSectionHtml}
           </div>`
         : '';
 
@@ -2299,6 +2345,47 @@ function renderReferencesSection() {
       if (refId) summarizeReferenceItem(refId);
     });
   });
+
+  listEl.querySelectorAll('[data-ref-abs-trans]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const refId = btn.getAttribute('data-ref-abs-trans');
+      if (refId) translateReferenceAbstract(refId);
+    });
+  });
+}
+
+async function translateReferenceAbstract(refId: string) {
+  if (!currentPaper || !currentCache) return;
+  const sumItem = currentCache.referenceSummaries?.[refId];
+  if (!sumItem?.abstract) return;
+  const targetLang = currentSettings.translateTargetLang || 'zh-CN';
+  const existing = sumItem.abstractTranslation;
+
+  if (existing && existing.lang === targetLang && existing.text) {
+    if (hiddenRefAbsTransIds.has(refId)) {
+      hiddenRefAbsTransIds.delete(refId);
+    } else {
+      hiddenRefAbsTransIds.add(refId);
+    }
+    renderReferencesSection();
+    return;
+  }
+
+  translatingRefAbsIds.add(refId);
+  renderReferencesSection();
+  try {
+    const res = await translateSingleText(sumItem.abstract, targetLang, currentSettings);
+    sumItem.abstractTranslation = { lang: targetLang, text: res.translatedText };
+    hiddenRefAbsTransIds.delete(refId);
+    await savePaperCache(currentCache);
+  } catch (err) {
+    showBanner(`❌ 英文摘要翻译失败：${(err as Error).message || err}`, { error: true });
+  } finally {
+    translatingRefAbsIds.delete(refId);
+    renderReferencesSection();
+  }
 }
 
 async function translateSingleReference(refId: string) {
@@ -3901,9 +3988,23 @@ function collectFormSettings(): LlmSettings {
   };
 }
 
+async function refreshCacheUsageStats() {
+  const el = document.getElementById('cache-usage-text');
+  if (!el) return;
+  try {
+    const stats = await getLocalCacheStats();
+    const kb = stats.bytes / 1024;
+    const sizeText = kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb.toFixed(0)} KB`;
+    el.textContent = `已缓存 ${stats.paperCount} 篇论文 AI 分析 · 总占用约 ${sizeText}`;
+  } catch {
+    el.textContent = '已启用无限本地存储（unlimitedStorage）';
+  }
+}
+
 function openSettingsModal() {
   populateSettingsForm();
   $('settings-modal').classList.remove('hidden');
+  refreshCacheUsageStats();
   if (selectedAuthMode === 'hosted_trial' && (currentSettings.hostedProxyUrl || '').trim()) {
     refreshHostedQuotaStatus(currentSettings);
   }
@@ -4152,11 +4253,18 @@ async function init() {
   $('btn-batch-translate-paragraphs').addEventListener('click', batchTranslateCurrentSection);
   $('chk-inline-webpage').addEventListener('change', syncInlineWebpageAnnotations);
 
-  // Tab 6: References search, scope filter, batch translate & fullscreen
+  // Tab 6: References search, Enter jump, scope filter, batch translate & fullscreen
   $('ref-search-input').addEventListener('input', (e) => {
     refSearchQuery = (e.target as HTMLInputElement).value || '';
     renderReferencesSection();
   });
+  $('ref-search-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      jumpToMatchingReference();
+    }
+  });
+  $('btn-ref-search-go').addEventListener('click', jumpToMatchingReference);
   document.querySelectorAll('#ref-scope-chips [data-ref-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
       refScopeFilter = (btn.getAttribute('data-ref-scope') as 'all' | 'intro') || 'all';
@@ -4428,6 +4536,52 @@ async function init() {
     }
     closeSettingsModal();
     showBanner('✅ 设置已保存！Sci-Hub 镜像、默认翻译语种与模型配置均已生效。');
+  });
+
+  // v0.6 Local Cache Manager & Membership Renewal / Feedback Hub
+  $('btn-clear-all-ai-cache').addEventListener('click', async () => {
+    if (!window.confirm('确定清空所有论文的 AI 生成缓存吗？\n\n你的个人划线备注、收藏夹和 API/授权设置会 100% 完整保留。')) {
+      return;
+    }
+    const removed = await clearAllAiCaches();
+    await refreshCacheUsageStats();
+    if (currentPaper) {
+      await refreshPaperFromActiveTab();
+    }
+    showBanner(`🧹 已清理 ${removed} 篇论文的 AI 缓存（笔记与收藏完好保留）。`);
+  });
+
+  $('btn-open-renewal').addEventListener('click', () => {
+    window.open(SUPPORT_LINKS.renewalUrl, '_blank', 'noopener');
+  });
+
+  $('btn-jump-license').addEventListener('click', () => {
+    selectedAuthMode = 'hosted_trial';
+    refreshAuthModeUi();
+    const input = document.getElementById('cfg-license-code') as HTMLInputElement | null;
+    if (input) {
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      input.focus();
+    }
+  });
+
+  $('btn-open-feedback').addEventListener('click', () => {
+    const host = currentPaper?.hostname || 'N/A';
+    const title = encodeURIComponent(`[v${EXTENSION_VERSION} 反馈] `);
+    const body = encodeURIComponent(
+      `版本：PaperMentor v${EXTENSION_VERSION}\n当前站点：${host}\n问题描述 / 建议：\n`
+    );
+    const sep = SUPPORT_LINKS.feedbackUrl.includes('?') ? '&' : '?';
+    window.open(`${SUPPORT_LINKS.feedbackUrl}${sep}title=${title}&body=${body}`, '_blank', 'noopener');
+  });
+
+  $('btn-copy-contact').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(SUPPORT_LINKS.contactText);
+      showBanner('📧 已复制反馈与授权联系方式！');
+    } catch {
+      window.prompt('请复制以下联系方式：', SUPPORT_LINKS.contactText);
+    }
   });
 
   // Live sync highlights & bookmarks when updated from webpage or built-in PDF viewer

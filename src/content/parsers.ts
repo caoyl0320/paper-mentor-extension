@@ -81,6 +81,7 @@ export function detectPublisher(hostname: string): string {
   if (h.includes('pnas.org')) return 'PNAS';
   if (h.includes('embopress.org')) return 'EMBO Press';
   if (h.includes('science.org')) return 'Science (AAAS)';
+  if (h.includes('agupubs.onlinelibrary.wiley.com')) return 'AGU (Wiley)';
   if (h.includes('wiley.com')) return 'Wiley Online Library';
   if (h.includes('biorxiv.org')) return 'bioRxiv';
   if (h.includes('medrxiv.org')) return 'medRxiv';
@@ -89,6 +90,38 @@ export function detectPublisher(hostname: string): string {
   if (h.includes('mdpi.com')) return 'MDPI';
   if (h.includes('frontiersin.org')) return 'Frontiers';
   if (h.includes('oup.com')) return 'Oxford Academic';
+  // Chemistry & Materials
+  if (h.includes('pubs.acs.org')) return 'ACS Publications';
+  if (h.includes('pubs.rsc.org')) return 'Royal Society of Chemistry';
+  // Clinical Medicine
+  if (h.includes('nejm.org')) return 'NEJM';
+  if (h.includes('thelancet.com')) return 'The Lancet';
+  if (h.includes('jamanetwork.com')) return 'JAMA Network';
+  if (h.includes('bmj.com')) return 'BMJ';
+  if (h.includes('acpjournals.org')) return 'Annals of Internal Medicine';
+  // Physics, Optics & Earth
+  if (h.includes('journals.aps.org')) return 'APS Physics';
+  if (h.includes('pubs.aip.org')) return 'AIP Publishing';
+  if (h.includes('iopscience.iop.org')) return 'IOPscience';
+  if (h.includes('opg.optica.org')) return 'Optica Publishing';
+  // Computer Science & Engineering
+  if (h.includes('ieeexplore.ieee.org')) return 'IEEE Xplore';
+  if (h.includes('dl.acm.org')) return 'ACM Digital Library';
+  if (h.includes('openreview.net')) return 'OpenReview';
+  if (h.includes('aclanthology.org')) return 'ACL Anthology';
+  // Additional Life Sciences, Multidisciplinary & CN
+  if (h.includes('journals.plos.org') || h.includes('plos.org')) return 'PLOS';
+  if (h.includes('annualreviews.org')) return 'Annual Reviews';
+  if (h.includes('tandfonline.com')) return 'Taylor & Francis';
+  if (h.includes('journals.sagepub.com') || h.includes('sagepub.com')) return 'SAGE Journals';
+  if (h.includes('cambridge.org')) return 'Cambridge Core';
+  if (h.includes('jbc.org')) return 'JBC (ASBMB)';
+  if (h.includes('cshlp.org')) return 'Cold Spring Harbor';
+  if (h.includes('rupress.org')) return 'Rockefeller University Press';
+  if (h.includes('journals.biologists.com')) return 'Company of Biologists';
+  if (h.includes('ashpublications.org')) return 'ASH / Blood';
+  if (h.includes('sciengine.com')) return 'SciEngine (Science China)';
+  if (h.includes('cnki.net')) return 'CNKI';
   return hostname;
 }
 
@@ -1183,6 +1216,13 @@ export function extractReferencesFromDocument(
     '.reference-list li',
     'li[id^="ref-CR" i]',
     'li[id^="bib" i]',
+    '.NLM_citation',
+    '.ref-list li',
+    '.citations li',
+    '#references li',
+    '.reference-item',
+    '[id^="ref-"]',
+    '[data-citation-id]',
   ];
 
   let refItems: Element[] = [];

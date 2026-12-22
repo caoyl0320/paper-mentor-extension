@@ -1424,5 +1424,74 @@ try {
   fs.rmSync(tmpRefsTestPath, { force: true });
 }
 
-console.log('\nALL v0.5 TESTS PASSED!');
+// 6. v0.6 Multi-discipline publishers, metrics DB, UI controls & download page checks
+const tmpV6Path = path.join(process.cwd(), 'scripts', '.tmp-v6-test.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/content/parsers.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV6Path,
+  });
+  const { detectPublisher } = await import(pathToFileURL(tmpV6Path).href + `?t=${Date.now()}`);
+  const expectedPubs = [
+    ['pubs.acs.org', 'ACS Publications'],
+    ['pubs.rsc.org', 'Royal Society of Chemistry'],
+    ['www.nejm.org', 'NEJM'],
+    ['www.thelancet.com', 'The Lancet'],
+    ['ieeexplore.ieee.org', 'IEEE Xplore'],
+    ['journals.aps.org', 'APS Physics'],
+    ['journals.plos.org', 'PLOS'],
+    ['www.jbc.org', 'JBC (ASBMB)'],
+  ];
+  for (const [host, label] of expectedPubs) {
+    const actual = detectPublisher(host);
+    if (actual !== label) {
+      throw new Error(`detectPublisher(${host}) expected "${label}", got "${actual}"`);
+    }
+  }
+} finally {
+  fs.rmSync(tmpV6Path, { force: true });
+}
+
+const tmpV6MetricsPath = path.join(process.cwd(), 'scripts', '.tmp-v6-metrics.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/metrics.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV6MetricsPath,
+  });
+  const { lookupCuratedJournal } = await import(
+    pathToFileURL(tmpV6MetricsPath).href + `?t=${Date.now()}`
+  );
+  for (const j of ['JACS', 'New England Journal of Medicine', 'Physical Review Letters']) {
+    if (!lookupCuratedJournal(j)) {
+      throw new Error(`lookupCuratedJournal missing expected journal: ${j}`);
+    }
+  }
+} finally {
+  fs.rmSync(tmpV6MetricsPath, { force: true });
+}
+
+const spHtmlV6 = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.html'), 'utf8');
+for (const reqId of [
+  'id="btn-ref-search-go"',
+  'id="btn-clear-all-ai-cache"',
+  'id="btn-open-renewal"',
+  'id="btn-open-feedback"',
+]) {
+  if (!spHtmlV6.includes(reqId)) {
+    throw new Error(`sidepanel.html missing v0.6 element ${reqId}`);
+  }
+}
+const docsHtml = fs.readFileSync(path.join(process.cwd(), 'docs', 'index.html'), 'utf8');
+if (!docsHtml.includes('PaperMentor-v0.6.0-chrome.zip')) {
+  throw new Error('docs/index.html missing direct download link to PaperMentor-v0.6.0-chrome.zip');
+}
+console.log('v0.6 multi-discipline publishers, metrics DB, settings controls & download page tests passed');
+
+console.log('\nALL v0.6 TESTS PASSED!');
 

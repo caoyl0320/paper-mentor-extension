@@ -2705,6 +2705,58 @@ body {
   border: 1px solid #e2e8f0;
 }
 
+/* ==================== v0.6 Ref Search Jump Pulse, Abstract Translation & Settings Cards ==================== */
+@keyframes refFlashPulse {
+  0% { box-shadow: 0 0 0 0 rgba(13, 148, 136, 0.55); border-color: #0d9488; background: #ccfbf1; }
+  55% { box-shadow: 0 0 0 6px rgba(13, 148, 136, 0.16); border-color: #0d9488; background: #f0fdfa; }
+  100% { box-shadow: 0 0 0 0 rgba(13, 148, 136, 0); border-color: #e2e8f0; background: #f8fafc; }
+}
+
+.ref-card-flash {
+  animation: refFlashPulse 1.9s ease-out;
+}
+
+.ref-abstract-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ref-abstract-head summary {
+  margin-top: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.ref-abstract-trans {
+  margin-top: 5px;
+  padding: 6px 8px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-left: 3px solid #0284c7;
+  border-radius: 5px;
+  font-size: 11.2px;
+  line-height: 1.55;
+  color: #0c4a6e;
+}
+
+.settings-extra-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+.settings-extra-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+
 
 
 

@@ -237,6 +237,34 @@ export async function clearPaperCache(cacheKey: string): Promise<void> {
   await chrome.storage.local.remove(key);
 }
 
+export async function getLocalCacheStats(): Promise<{ paperCount: number; bytes: number }> {
+  const all = await chrome.storage.local.get(null);
+  let paperCount = 0;
+  for (const k of Object.keys(all)) {
+    if (k.startsWith(CACHE_PREFIX)) paperCount++;
+  }
+  let bytes = 0;
+  try {
+    if (typeof chrome.storage.local.getBytesInUse === 'function') {
+      bytes = await chrome.storage.local.getBytesInUse(null);
+    } else {
+      bytes = JSON.stringify(all).length;
+    }
+  } catch {
+    bytes = JSON.stringify(all).length;
+  }
+  return { paperCount, bytes };
+}
+
+export async function clearAllAiCaches(): Promise<number> {
+  const all = await chrome.storage.local.get(null);
+  const keys = Object.keys(all).filter((k) => k.startsWith(CACHE_PREFIX));
+  if (keys.length > 0) {
+    await chrome.storage.local.remove(keys);
+  }
+  return keys.length;
+}
+
 export function getAnnotationsStorageKey(cacheKey: string): string {
   return ANNOTATIONS_PREFIX + cacheKey;
 }

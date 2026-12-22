@@ -113,6 +113,20 @@ export const CURATED_JOURNAL_METRICS: Record<string, CuratedJournalEntry> = {
   'trends in microbiology': { if: 14.0, jcr: 'Q1', cas: '中科院1区 Top' },
   'trends in neuroscience': { if: 14.6, jcr: 'Q1', cas: '中科院1区 Top' },
   'trends in neurosciences': { if: 14.6, jcr: 'Q1', cas: '中科院1区 Top' },
+  // Chemistry & Materials
+  jacs: { if: 14.4, jcr: 'Q1', cas: '中科院1区 Top' },
+  'advanced materials': { if: 27.4, jcr: 'Q1', cas: '中科院1区 Top' },
+  'chemical reviews': { if: 51.4, jcr: 'Q1', cas: '中科院1区 Top' },
+  'chemical society reviews': { if: 40.4, jcr: 'Q1', cas: '中科院1区 Top' },
+  'energy & environmental science': { if: 32.4, jcr: 'Q1', cas: '中科院1区 Top' },
+  'acs nano': { if: 15.8, jcr: 'Q1', cas: '中科院1区 Top' },
+  'nano letters': { if: 9.6, jcr: 'Q1', cas: '中科院1区 Top' },
+  // Clinical Medicine
+  'journal of clinical oncology': { if: 42.1, jcr: 'Q1', cas: '中科院1区 Top' },
+  // Physics & CS/Engineering
+  'physical review letters': { if: 8.1, jcr: 'Q1', cas: '中科院1区 Top' },
+  'physical review x': { if: 12.1, jcr: 'Q1', cas: '中科院1区 Top' },
+  'ieee transactions on pattern analysis and machine intelligence': { if: 20.8, jcr: 'Q1', cas: '中科院1区 Top' },
   'trends in biotechnology': { if: 14.3, jcr: 'Q1', cas: '中科院1区 Top' },
   'trends in plant science': { if: 17.3, jcr: 'Q1', cas: '中科院1区 Top' },
   'protein cell': { if: 13.6, jcr: 'Q1', cas: '中科院1区 Top' },
