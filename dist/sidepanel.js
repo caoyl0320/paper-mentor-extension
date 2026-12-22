@@ -2849,6 +2849,12 @@ async function fetchHostedQuota(settings) {
     dailyMaxRequests: Number(data?.dailyMaxRequests ?? 500)
   };
 }
+function hasAiCredentials(settings) {
+  if (settings.authMode === "hosted_trial") {
+    return Boolean((settings.hostedProxyUrl || "").trim());
+  }
+  return Boolean((settings.apiKey || "").trim());
+}
 function resolveEndpointConfig(settings, useVision = false) {
   const hostedUrl = (settings.hostedProxyUrl || "").trim().replace(/\/+$/, "");
   if (settings.authMode === "hosted_trial" && hostedUrl) {
@@ -66294,9 +66300,10 @@ function setGeneratingState(running, statusMsg) {
   }
 }
 function ensureApiKeyOrOpenSettings() {
-  if (!currentSettings.apiKey.trim()) {
+  if (!hasAiCredentials(currentSettings)) {
     openSettingsModal();
-    showBanner("请先填写 API Key（例如 DeepSeek API Key）后再开始分析。", { error: true });
+    const msg = currentSettings.authMode === "hosted_trial" ? "请先填写免 Key 代理地址，或切换至「自填 API Key」后再开始分析。" : "请先填写 API Key（例如 DeepSeek API Key），或切换至「免 Key 体验 / 授权」后再开始分析。";
+    showBanner(msg, { error: true });
     return false;
   }
   return true;
@@ -66511,11 +66518,10 @@ function handleAskMentorPrompt(text) {
   switchTab("voice");
   const inputEl = document.getElementById("voice-input");
   if (inputEl) inputEl.value = text;
-  if (currentSettings.apiKey.trim() && !isGenerating) {
+  if (hasAiCredentials(currentSettings) && !isGenerating) {
     handleVoiceQuestionSubmit(text, false);
-  } else if (!currentSettings.apiKey.trim()) {
-    openSettingsModal();
-    showBanner("请先配置 API Key，配置后即可直接解答该句疑问！", { error: true });
+  } else if (!hasAiCredentials(currentSettings)) {
+    ensureApiKeyOrOpenSettings();
   }
 }
 function clearStalePaperView() {
@@ -67344,7 +67350,7 @@ function focusAndAnalyzeFigure(figureId) {
   selectedFigureId = figureId;
   switchTab("figures");
   renderFiguresPane();
-  if (!currentCache?.figures[figureId] && currentSettings.apiKey.trim()) {
+  if (!currentCache?.figures[figureId] && hasAiCredentials(currentSettings)) {
     analyzeSingleFigure(figureId);
   }
 }
@@ -70230,7 +70236,7 @@ async function init() {
     voiceRecognizer?.stop();
   });
   await refreshPaperFromActiveTab();
-  if (!currentSettings.apiKey.trim()) {
+  if (!hasAiCredentials(currentSettings)) {
     openSettingsModal();
   }
 }

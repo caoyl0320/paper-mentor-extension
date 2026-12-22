@@ -97,6 +97,13 @@ export async function fetchHostedQuota(settings: LlmSettings): Promise<HostedQuo
   };
 }
 
+export function hasAiCredentials(settings: LlmSettings): boolean {
+  if (settings.authMode === 'hosted_trial') {
+    return Boolean((settings.hostedProxyUrl || '').trim());
+  }
+  return Boolean((settings.apiKey || '').trim());
+}
+
 function resolveEndpointConfig(settings: LlmSettings, useVision = false) {
   const hostedUrl = (settings.hostedProxyUrl || '').trim().replace(/\/+$/, '');
   if (settings.authMode === 'hosted_trial' && hostedUrl) {

@@ -1762,5 +1762,40 @@ try {
   fs.rmSync(tmpV7WordPath, { force: true });
 }
 
+// 9. v0.7 hotfix: hosted_trial credential guard regression tests
+const tmpV7LlmPath = path.join(process.cwd(), 'scripts', '.tmp-v7-llm.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/llm.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7LlmPath,
+  });
+  const { hasAiCredentials } = await import(pathToFileURL(tmpV7LlmPath).href + `?t=${Date.now()}`);
+  const cases = [
+    { authMode: 'hosted_trial', hostedProxyUrl: 'https://proxy.example.workers.dev', apiKey: '', expect: true, name: 'hosted_trial with proxyUrl & empty apiKey' },
+    { authMode: 'hosted_trial', hostedProxyUrl: '   ', apiKey: 'sk-ignored', expect: false, name: 'hosted_trial with empty proxyUrl' },
+    { authMode: 'byok', hostedProxyUrl: 'https://proxy.example.workers.dev', apiKey: 'sk-123456', expect: true, name: 'byok with apiKey' },
+    { authMode: 'byok', hostedProxyUrl: 'https://proxy.example.workers.dev', apiKey: '   ', expect: false, name: 'byok with empty apiKey' },
+  ];
+  for (const c of cases) {
+    const got = hasAiCredentials(c);
+    if (got !== c.expect) {
+      throw new Error(`hasAiCredentials(${c.name}) expected ${c.expect}, got ${got}`);
+    }
+  }
+  const spSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'sidepanel', 'index.ts'), 'utf8');
+  if (spSrc.includes('if (!currentSettings.apiKey.trim())')) {
+    throw new Error('Found legacy !currentSettings.apiKey.trim() guard in src/sidepanel/index.ts');
+  }
+  if (!spSrc.includes('hasAiCredentials(currentSettings)')) {
+    throw new Error('src/sidepanel/index.ts must use hasAiCredentials(currentSettings)');
+  }
+  console.log('v0.7 hasAiCredentials & hosted_trial guard regression tests passed');
+} finally {
+  fs.rmSync(tmpV7LlmPath, { force: true });
+}
+
 console.log('\nALL v0.7 TESTS PASSED!');
 
