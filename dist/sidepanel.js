@@ -2411,7 +2411,7 @@ var require_node_https = __commonJS({
 });
 
 // src/config/hosted.ts
-var DEFAULT_HOSTED_PROXY_URL = true ? "".trim().replace(/\/+$/, "") : "";
+var DEFAULT_HOSTED_PROXY_URL = true ? "https://papermentor-proxy.caoyl0320.workers.dev".trim().replace(/\/+$/, "") : "";
 var HOSTED_MODEL_OPTIONS = [
   { id: "deepseek-chat", label: "DeepSeek Chat（默认 · 极速高性价比）", badge: "默认" },
   { id: "deepseek-reasoner", label: "DeepSeek Reasoner（深度逻辑推理）", badge: "推理" },

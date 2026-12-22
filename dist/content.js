@@ -1256,7 +1256,7 @@ ${item.note}`);
   }
 
   // src/config/hosted.ts
-  var DEFAULT_HOSTED_PROXY_URL = true ? "".trim().replace(/\/+$/, "") : "";
+  var DEFAULT_HOSTED_PROXY_URL = true ? "https://papermentor-proxy.caoyl0320.workers.dev".trim().replace(/\/+$/, "") : "";
 
   // src/lib/storage.ts
   var DEFAULT_SETTINGS = {
