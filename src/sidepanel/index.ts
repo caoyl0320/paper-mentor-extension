@@ -17,6 +17,8 @@ import {
   ProviderId,
   ReadingContext,
   SocraticFocusArea,
+  UiFontFamily,
+  UiLineHeight,
   VoiceChatTurn,
   ZoteroNoteModuleKey,
 } from '../types/paper';
@@ -34,6 +36,7 @@ import {
   loadPaperAnnotations,
   loadPaperCache,
   loadSettings,
+  normalizeTypographySettings,
   PROVIDER_PRESETS,
   removeBookmarkedPaper,
   renameBookmarkFolder,
@@ -116,6 +119,9 @@ import {
 } from '../lib/citationExport';
 import {
   buildZoteroChildNotesHtml,
+  savePaperToZoteroDesktop,
+  testZoteroDesktopConnection,
+  updateZoteroSessionTarget,
   ZoteroSaveResult,
   ZoteroTargetCollection,
 } from '../lib/zoteroConnector';
@@ -149,6 +155,7 @@ let selectedSocraticFocus: SocraticFocusArea = 'all';
 let figZoomMode: 'fit' | 'percent' = 'fit';
 let figCanvasHeightPx = 280;
 let lastZoteroSessionId: string | null = null;
+let lastZoteroBaseUrl: string | undefined;
 let zoteroToastHideTimer: number | null = null;
 const hiddenParaTransIds = new Set<string>();
 const hiddenFigTransIds = new Set<string>();
@@ -3138,7 +3145,12 @@ function getSelectedZoteroModules(): ZoteroNoteModuleKey[] {
   return checked;
 }
 
-function showZoteroToast(text: string, sessionID?: string, targets?: ZoteroTargetCollection[]) {
+function showZoteroToast(
+  text: string,
+  sessionID?: string,
+  targets?: ZoteroTargetCollection[],
+  baseUrl?: string
+) {
   const bar = document.getElementById('zotero-toast-bar');
   const textEl = document.getElementById('zotero-toast-text');
   const sel = document.getElementById('sel-zotero-target') as HTMLSelectElement | null;
@@ -3147,6 +3159,7 @@ function showZoteroToast(text: string, sessionID?: string, targets?: ZoteroTarge
   textEl.textContent = text;
   if (sessionID && Array.isArray(targets) && targets.length > 0) {
     lastZoteroSessionId = sessionID;
+    lastZoteroBaseUrl = baseUrl;
     sel.innerHTML = targets
       .map(
         (t) =>
@@ -3156,6 +3169,7 @@ function showZoteroToast(text: string, sessionID?: string, targets?: ZoteroTarge
     sel.classList.remove('hidden');
   } else {
     lastZoteroSessionId = null;
+    lastZoteroBaseUrl = undefined;
     sel.classList.add('hidden');
   }
   bar.classList.remove('hidden');
@@ -3177,37 +3191,63 @@ async function savePaperToZoteroAction(modules: ZoteroNoteModuleKey[], fallbackT
   const oaPdfUrl = currentMetrics?.oaPdfUrl || undefined;
 
   showBanner('📚 正在连接本地 Zotero 桌面客户端...');
+  let resp: ZoteroSaveResult | undefined;
+  let bgError = '';
+
+  // Primary channel: background service worker
   try {
-    const resp = (await chrome.runtime.sendMessage({
+    resp = (await chrome.runtime.sendMessage({
       type: 'ZOTERO_SAVE_PAPER',
       paper: currentPaper,
       oaPdfUrl,
       notes,
     })) as ZoteroSaveResult | undefined;
-
-    if (resp?.ok) {
-      const colName = resp.collectionName || '我的文库';
-      const noteHint = resp.noteCount > 0 ? `（附 ${resp.noteCount} 条子笔记）` : '';
-      showBanner(`✅ 已直接存入 Zotero 目录「${colName}」${noteHint}！`);
-      showZoteroToast(`✅ 已存入 Zotero「${colName}」${noteHint}`, resp.sessionID, resp.targets);
-      return;
-    }
-
-    if (resp?.error === 'ZOTERO_NOT_RUNNING' && fallbackToBib) {
-      downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
-      showBanner('⚠️ 未检测到运行中的 Zotero 桌面端（端口 23119），已自动兜底导出 .bib 引文文件。');
-      return;
-    }
-
-    showBanner(`❌ Zotero 写入失败：${resp?.error || '未知错误'}${fallbackToBib ? '，已改为下载 .bib' : ''}`, { error: true });
-    if (fallbackToBib) {
-      downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
-    }
   } catch (err) {
-    if (fallbackToBib) {
-      downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
+    bgError = (err as Error)?.message || String(err);
+  }
+
+  // Fallback channel: direct fetch from sidepanel context (bypasses sleeping/blocked SW)
+  if (!resp?.ok) {
+    try {
+      const directResp = await savePaperToZoteroDesktop(currentPaper, {
+        oaPdfUrl,
+        notes,
+      });
+      if (directResp.ok || !resp) {
+        resp = directResp;
+      } else if (directResp.detail && !resp.detail) {
+        resp.detail = directResp.detail;
+      }
+    } catch (err) {
+      if (!resp) {
+        resp = {
+          ok: false,
+          noteCount: 0,
+          error: 'ZOTERO_NOT_RUNNING',
+          detail: bgError || (err as Error)?.message || String(err),
+        };
+      }
     }
-    showBanner(`⚠️ 无法连接本地 Zotero，已自动导出 .bib（${(err as Error).message || err}）`);
+  }
+
+  if (resp?.ok) {
+    const colName = resp.collectionName || '我的文库';
+    const noteHint = resp.noteCount > 0 ? `（附 ${resp.noteCount} 条子笔记）` : '';
+    showBanner(`✅ 已直接存入 Zotero 目录「${colName}」${noteHint}！`);
+    showZoteroToast(`✅ 已存入 Zotero「${colName}」${noteHint}`, resp.sessionID, resp.targets, resp.baseUrl);
+    return;
+  }
+
+  const detailHint = resp?.detail ? `（原因：${resp.detail}）` : '';
+  if (resp?.error === 'ZOTERO_NOT_RUNNING' && fallbackToBib) {
+    downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
+    showBanner(`⚠️ 未能连接到运行中的 Zotero 桌面端（端口 23119）${detailHint}，已自动兜底导出 .bib 引文文件。`);
+    return;
+  }
+
+  showBanner(`❌ Zotero 写入失败：${resp?.error || bgError || '未知错误'}${detailHint}${fallbackToBib ? '，已改为下载 .bib' : ''}`, { error: true });
+  if (fallbackToBib) {
+    downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
   }
 }
 
@@ -4284,6 +4324,62 @@ async function refreshHostedQuotaStatus(candidate?: LlmSettings) {
   }
 }
 
+const FONT_FAMILY_STACKS: Record<UiFontFamily, string> = {
+  sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+  serif: 'Georgia, "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
+  sharp: '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif',
+};
+
+const LINE_HEIGHT_VALUES: Record<UiLineHeight, string> = {
+  compact: '1.5',
+  normal: '1.7',
+  relaxed: '1.9',
+};
+
+function applyTypographySettings(settings: Partial<LlmSettings>) {
+  const norm = normalizeTypographySettings(settings);
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--pm-font-scale', String(norm.uiFontScale));
+  rootStyle.setProperty('--pm-font-family', FONT_FAMILY_STACKS[norm.uiFontFamily]);
+  rootStyle.setProperty('--pm-line-height', LINE_HEIGHT_VALUES[norm.uiLineHeight]);
+}
+
+function syncTypographyControlsUi(settings: Partial<LlmSettings>) {
+  const norm = normalizeTypographySettings(settings);
+  const pct = Math.round(norm.uiFontScale * 100);
+  const rangeEl = document.getElementById('cfg-font-scale-range') as HTMLInputElement | null;
+  const labelEl = document.getElementById('cfg-font-scale-label');
+  const familyEl = document.getElementById('cfg-font-family') as HTMLSelectElement | null;
+  const lhEl = document.getElementById('cfg-line-height') as HTMLSelectElement | null;
+
+  if (rangeEl) rangeEl.value = String(pct);
+  if (labelEl) labelEl.textContent = `${pct}%`;
+  if (familyEl) familyEl.value = norm.uiFontFamily;
+  if (lhEl) lhEl.value = norm.uiLineHeight;
+
+  document.querySelectorAll('#cfg-font-scale-presets .font-preset-btn').forEach((btn) => {
+    const btnVal = Math.round(Number(btn.getAttribute('data-font-scale')) * 100);
+    btn.classList.toggle('active', btnVal === pct);
+  });
+
+  applyTypographySettings(norm);
+}
+
+function readTypographyFromForm(): {
+  uiFontScale: number;
+  uiFontFamily: UiFontFamily;
+  uiLineHeight: UiLineHeight;
+} {
+  const pct = Number((document.getElementById('cfg-font-scale-range') as HTMLInputElement | null)?.value || 105);
+  const family = (document.getElementById('cfg-font-family') as HTMLSelectElement | null)?.value as UiFontFamily;
+  const lineHeight = (document.getElementById('cfg-line-height') as HTMLSelectElement | null)?.value as UiLineHeight;
+  return normalizeTypographySettings({
+    uiFontScale: pct / 100,
+    uiFontFamily: family,
+    uiLineHeight: lineHeight,
+  });
+}
+
 function populateSettingsForm() {
   selectedAuthMode = currentSettings.authMode || (currentSettings.hostedProxyUrl ? 'hosted_trial' : 'byok');
 
@@ -4343,6 +4439,14 @@ function populateSettingsForm() {
   trSel.value = currentSettings.translateTargetLang || 'zh-CN';
   ($('cfg-easyscholar-key') as HTMLInputElement).value = currentSettings.easyScholarKey || '';
 
+  // v0.7 typography & reading comfort controls
+  syncTypographyControlsUi(currentSettings);
+  const zStatus = document.getElementById('zotero-test-status');
+  if (zStatus) {
+    zStatus.className = 'field-help';
+    zStatus.textContent = '兼容 Zotero 6/7/8/9 Connector v3，自动回退 localhost 并支持目录切换。';
+  }
+
   refreshAuthModeUi();
   refreshProviderPresetUi(false);
   refreshVisionFieldsUi();
@@ -4379,6 +4483,7 @@ function refreshVisionFieldsUi() {
 }
 
 function collectFormSettings(): LlmSettings {
+  const typo = readTypographyFromForm();
   return {
     provider: ($('cfg-provider') as HTMLSelectElement).value as ProviderId,
     apiKey: ($('cfg-apikey') as HTMLInputElement).value.trim(),
@@ -4398,6 +4503,9 @@ function collectFormSettings(): LlmSettings {
     licenseCode: ($('cfg-license-code') as HTMLInputElement).value.trim(),
     hostedModel: ($('cfg-hosted-model') as HTMLSelectElement).value || 'deepseek-chat',
     clientInstallId: currentSettings.clientInstallId,
+    uiFontScale: typo.uiFontScale,
+    uiFontFamily: typo.uiFontFamily,
+    uiLineHeight: typo.uiLineHeight,
   };
 }
 
@@ -4424,12 +4532,14 @@ function openSettingsModal() {
 }
 
 function closeSettingsModal() {
+  applyTypographySettings(currentSettings);
   $('settings-modal').classList.add('hidden');
 }
 
 /* ==================== BOOTSTRAP ==================== */
 async function init() {
   currentSettings = await loadSettings();
+  applyTypographySettings(currentSettings);
   selectedAuthMode = currentSettings.authMode || 'byok';
   bookmarkStore = await loadBookmarkStore();
   updateProviderBadge();
@@ -4916,12 +5026,22 @@ async function init() {
     const target = (e.target as HTMLSelectElement).value;
     const label = (e.target as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() || target;
     if (!lastZoteroSessionId || !target) return;
-    const resp = (await chrome.runtime.sendMessage({
-      type: 'ZOTERO_UPDATE_COLLECTION',
-      sessionID: lastZoteroSessionId,
-      target,
-    })) as { ok?: boolean } | undefined;
-    if (resp?.ok) {
+    let moved = false;
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'ZOTERO_UPDATE_COLLECTION',
+        sessionID: lastZoteroSessionId,
+        target,
+        baseUrl: lastZoteroBaseUrl,
+      })) as { ok?: boolean } | undefined;
+      moved = Boolean(resp?.ok);
+    } catch {
+      moved = false;
+    }
+    if (!moved) {
+      moved = await updateZoteroSessionTarget(lastZoteroSessionId, target, lastZoteroBaseUrl);
+    }
+    if (moved) {
       $('zotero-toast-text').textContent = `✅ 已移动到 Zotero 目录「${label}」`;
     }
   });
@@ -4955,6 +5075,72 @@ async function init() {
   $('cfg-enable-vision').addEventListener('change', refreshVisionFieldsUi);
   $('cfg-vision-provider').addEventListener('change', refreshVisionFieldsUi);
 
+  // v0.7 Zotero connection test button
+  $('btn-test-zotero').addEventListener('click', async () => {
+    const statusEl = $('zotero-test-status');
+    statusEl.className = 'field-help';
+    statusEl.textContent = '⏳ 正在检测本地 Zotero 桌面端（127.0.0.1 / localhost:23119）...';
+
+    let res:
+      | {
+          ok: boolean;
+          collectionName?: string;
+          libraryName?: string;
+          version?: string;
+          baseUrl?: string;
+          error?: string;
+        }
+      | undefined;
+    try {
+      res = await chrome.runtime.sendMessage({ type: 'ZOTERO_TEST_CONNECTION' });
+    } catch {
+      res = undefined;
+    }
+    if (!res?.ok) {
+      try {
+        const directRes = await testZoteroDesktopConnection();
+        if (directRes.ok || !res) res = directRes;
+      } catch (err) {
+        if (!res) res = { ok: false, error: (err as Error)?.message || String(err) };
+      }
+    }
+
+    if (res?.ok) {
+      const ver = res.version ? ` v${res.version}` : '';
+      const host = res.baseUrl?.includes('localhost') ? 'localhost' : '127.0.0.1';
+      statusEl.className = 'field-help zotero-test-ok';
+      statusEl.textContent = `✅ 已连接本地 Zotero${ver}（${host}:23119），当前目标目录：「${res.collectionName || '我的文库'}」`;
+    } else {
+      statusEl.className = 'field-help zotero-test-err';
+      statusEl.textContent = `❌ 连接失败：${res?.error || '未响应'}。请确认 Zotero 已打开，或在系统代理中绕过 127.0.0.1。`;
+    }
+  });
+
+  // v0.7 Typography live preview controls
+  document.querySelectorAll('#cfg-font-scale-presets .font-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const scale = Number(btn.getAttribute('data-font-scale') || 1.05);
+      const cur = readTypographyFromForm();
+      syncTypographyControlsUi({ ...cur, uiFontScale: scale });
+    });
+  });
+  $('cfg-font-scale-range').addEventListener('input', () => {
+    syncTypographyControlsUi(readTypographyFromForm());
+  });
+  $('cfg-font-family').addEventListener('change', () => {
+    syncTypographyControlsUi(readTypographyFromForm());
+  });
+  $('cfg-line-height').addEventListener('change', () => {
+    syncTypographyControlsUi(readTypographyFromForm());
+  });
+  $('btn-reset-typography').addEventListener('click', () => {
+    syncTypographyControlsUi({
+      uiFontScale: DEFAULT_SETTINGS.uiFontScale,
+      uiFontFamily: DEFAULT_SETTINGS.uiFontFamily,
+      uiLineHeight: DEFAULT_SETTINGS.uiLineHeight,
+    });
+  });
+
   $('btn-test-api').addEventListener('click', async () => {
     const resBox = $('cfg-test-result');
     resBox.className = 'test-result';
@@ -4974,13 +5160,14 @@ async function init() {
   $('btn-save-settings').addEventListener('click', async () => {
     currentSettings = collectFormSettings();
     await saveSettings(currentSettings);
+    applyTypographySettings(currentSettings);
     quickLangSel.value = currentSettings.translateTargetLang || 'zh-CN';
     updateProviderBadge();
     if (currentSettings.authMode === 'hosted_trial' && (currentSettings.hostedProxyUrl || '').trim()) {
       await refreshHostedQuotaStatus(currentSettings);
     }
     closeSettingsModal();
-    showBanner('✅ 设置已保存！Sci-Hub 镜像、默认翻译语种与模型配置均已生效。');
+    showBanner('✅ 设置已保存！字体字号、Sci-Hub 镜像、默认翻译语种与模型配置均已生效。');
   });
 
   // v0.6 Local Cache Manager & Membership Renewal / Feedback Hub

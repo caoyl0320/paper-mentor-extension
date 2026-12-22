@@ -89,7 +89,40 @@ export const DEFAULT_SETTINGS: LlmSettings = {
   hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
   licenseCode: '',
   hostedModel: 'deepseek-chat',
+  uiFontScale: 1.05,
+  uiFontFamily: 'sans',
+  uiLineHeight: 'normal',
 };
+
+export interface NormalizedTypographySettings {
+  uiFontScale: number;
+  uiFontFamily: 'sans' | 'serif' | 'sharp';
+  uiLineHeight: 'compact' | 'normal' | 'relaxed';
+}
+
+export function normalizeTypographySettings(
+  settings: Partial<LlmSettings> | null | undefined
+): NormalizedTypographySettings {
+  const rawScale = Number(settings?.uiFontScale);
+  const clampedScale = Number.isFinite(rawScale)
+    ? Math.min(1.5, Math.max(0.85, Math.round(rawScale * 100) / 100))
+    : 1.05;
+  const family =
+    settings?.uiFontFamily === 'serif' || settings?.uiFontFamily === 'sharp' || settings?.uiFontFamily === 'sans'
+      ? settings.uiFontFamily
+      : 'sans';
+  const lineHeight =
+    settings?.uiLineHeight === 'compact' ||
+    settings?.uiLineHeight === 'normal' ||
+    settings?.uiLineHeight === 'relaxed'
+      ? settings.uiLineHeight
+      : 'normal';
+  return {
+    uiFontScale: clampedScale,
+    uiFontFamily: family,
+    uiLineHeight: lineHeight,
+  };
+}
 
 const SETTINGS_KEY = 'paper_mentor_llm_settings_v1';
 const CACHE_PREFIX = 'paper_mentor_cache_v1:';

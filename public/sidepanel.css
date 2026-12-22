@@ -12,6 +12,9 @@
   --amber-soft: #fffbeb;
   --amber-border: #fde68a;
   --danger: #dc2626;
+  --pm-font-scale: 1.05;
+  --pm-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --pm-line-height: 1.7;
 }
 
 * {
@@ -23,15 +26,16 @@ body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-family: var(--pm-font-family);
   font-size: 13.5px;
-  line-height: 1.65;
+  line-height: var(--pm-line-height);
 }
 
 #app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  zoom: var(--pm-font-scale, 1.05);
+  height: calc(100vh / var(--pm-font-scale, 1.05));
   overflow: hidden;
 }
 
@@ -3098,7 +3102,7 @@ body {
   overflow-y: auto;
   overscroll-behavior: contain;
   min-height: 160px;
-  max-height: calc(100vh - 460px);
+  max-height: calc((100vh / var(--pm-font-scale, 1.05)) - 420px);
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
 }
@@ -3113,11 +3117,113 @@ body {
 }
 
 #app.topbar-compact .fig-explain-scroll {
-  max-height: calc(100vh - 340px);
+  max-height: calc((100vh / var(--pm-font-scale, 1.05)) - 300px);
 }
 
 #app.topbar-fullscreen .fig-explain-scroll {
-  max-height: calc(100vh - 300px);
+  max-height: calc((100vh / var(--pm-font-scale, 1.05)) - 260px);
+}
+
+/* Typography & reading comfort inheritance */
+.markdown-body,
+.para-explain,
+.fig-caption-box,
+.ref-abstract-text,
+.socratic-answer,
+.socratic-q-text {
+  font-family: var(--pm-font-family);
+  line-height: var(--pm-line-height);
+}
+
+/* Settings: Typography & Font Size Module */
+.font-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.font-preset-btn {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text-sub);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.font-preset-btn:hover {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+
+.font-preset-btn.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.font-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.font-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.font-scale-pill {
+  min-width: 44px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-hover);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.font-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.font-preview-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px dashed var(--primary-border);
+}
+
+.font-preview-tag {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.font-preview-text {
+  font-size: 13.5px;
+  color: var(--text);
+  font-family: var(--pm-font-family);
+  line-height: var(--pm-line-height);
+}
+
+.zotero-test-ok {
+  color: #059669 !important;
+  font-weight: 600;
+}
+
+.zotero-test-err {
+  color: #dc2626 !important;
+  font-weight: 600;
 }
 
 

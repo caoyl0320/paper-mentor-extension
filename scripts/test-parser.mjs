@@ -1797,5 +1797,112 @@ try {
   fs.rmSync(tmpV7LlmPath, { force: true });
 }
 
+// 10. v0.7 Zotero Connector v3 probe/fallback & Typography module tests
+const tmpV7ZotPath = path.join(process.cwd(), 'scripts', '.tmp-v7-zot.mjs');
+const tmpV7StorePath = path.join(process.cwd(), 'scripts', '.tmp-v7-store.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/zoteroConnector.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7ZotPath,
+  });
+  await esbuild.build({
+    entryPoints: ['src/lib/storage.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7StorePath,
+  });
+  const { probeZoteroDesktop } = await import(pathToFileURL(tmpV7ZotPath).href + `?t=${Date.now()}`);
+  const { normalizeTypographySettings } = await import(pathToFileURL(tmpV7StorePath).href + `?t=${Date.now()}`);
+
+  // Typography clamping & fallbacks
+  const tLow = normalizeTypographySettings({ uiFontScale: 0.5, uiFontFamily: 'invalid', uiLineHeight: 'bad' });
+  if (tLow.uiFontScale !== 0.85 || tLow.uiFontFamily !== 'sans' || tLow.uiLineHeight !== 'normal') {
+    throw new Error(`Unexpected low clamp result: ${JSON.stringify(tLow)}`);
+  }
+  const tHigh = normalizeTypographySettings({ uiFontScale: 2.0, uiFontFamily: 'serif', uiLineHeight: 'relaxed' });
+  if (tHigh.uiFontScale !== 1.5 || tHigh.uiFontFamily !== 'serif' || tHigh.uiLineHeight !== 'relaxed') {
+    throw new Error(`Unexpected high clamp result: ${JSON.stringify(tHigh)}`);
+  }
+  const tDefault = normalizeTypographySettings({});
+  if (tDefault.uiFontScale !== 1.05 || tDefault.uiFontFamily !== 'sans' || tDefault.uiLineHeight !== 'normal') {
+    throw new Error(`Unexpected default typography: ${JSON.stringify(tDefault)}`);
+  }
+
+  // Zotero probe sends POST + X-Zotero-Connector-API-Version: 3 and falls back to GET / localhost
+  const origFetch = globalThis.fetch;
+  const seenCalls = [];
+  try {
+    globalThis.fetch = async (url, init) => {
+      seenCalls.push({ url: String(url), method: init?.method, headers: init?.headers || {}, credentials: init?.credentials });
+      if (String(url).startsWith('http://127.0.0.1:23119')) {
+        throw new Error('ECONNREFUSED');
+      }
+      if (String(url) === 'http://localhost:23119/connector/ping' && init?.method === 'POST') {
+        return new Response('', { status: 405 });
+      }
+      if (String(url) === 'http://localhost:23119/connector/ping' && init?.method === 'GET') {
+        return new Response('<html>Zotero is running</html>', {
+          status: 200,
+          headers: { 'X-Zotero-Version': '7.0.30' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+    const pRes = await probeZoteroDesktop(500);
+    if (!pRes.ok || pRes.baseUrl !== 'http://localhost:23119/connector' || pRes.version !== '7.0.30') {
+      throw new Error(`Unexpected probeZoteroDesktop fallback result: ${JSON.stringify(pRes)}`);
+    }
+    const firstCall = seenCalls[0];
+    if (
+      firstCall.method !== 'POST' ||
+      firstCall.headers['X-Zotero-Connector-API-Version'] !== '3' ||
+      firstCall.credentials !== 'omit'
+    ) {
+      throw new Error(`First Zotero probe must be POST with API-Version: 3 & credentials omit: ${JSON.stringify(firstCall)}`);
+    }
+    const getLocalCall = seenCalls.find((c) => c.url.includes('localhost') && c.method === 'GET');
+    if (!getLocalCall || getLocalCall.headers['X-Zotero-Connector-API-Version'] !== '3') {
+      throw new Error('GET fallback to localhost must include X-Zotero-Connector-API-Version: 3');
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // Manifest permission & security invariants
+  const manifestObj = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public', 'manifest.json'), 'utf8'));
+  const hp = manifestObj.host_permissions || [];
+  if (!hp.includes('http://127.0.0.1/*') || !hp.includes('http://localhost/*')) {
+    throw new Error(`manifest.json missing explicit localhost host_permissions: ${JSON.stringify(hp)}`);
+  }
+  if ((manifestObj.permissions || []).includes('microphone')) {
+    throw new Error('manifest.json must NOT contain microphone permission');
+  }
+  if (!(manifestObj.permissions || []).includes('unlimitedStorage')) {
+    throw new Error('manifest.json must keep unlimitedStorage permission');
+  }
+
+  // UI token checks
+  const htmlNow = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.html'), 'utf8');
+  for (const tok of ['id="cfg-font-scale-range"', 'id="cfg-font-family"', 'id="cfg-line-height"', 'id="btn-test-zotero"', 'id="cfg-font-preview"']) {
+    if (!htmlNow.includes(tok)) {
+      throw new Error(`sidepanel.html missing v0.7 typography/Zotero token: ${tok}`);
+    }
+  }
+  const cssNow = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.css'), 'utf8');
+  for (const tok of ['--pm-font-scale', '--pm-font-family', '--pm-line-height', '.font-preset-btn', '.font-preview-box']) {
+    if (!cssNow.includes(tok)) {
+      throw new Error(`sidepanel.css missing v0.7 typography token: ${tok}`);
+    }
+  }
+  console.log('v0.7 Zotero Connector v3 fallback, manifest permissions & Typography tests passed');
+} finally {
+  fs.rmSync(tmpV7ZotPath, { force: true });
+  fs.rmSync(tmpV7StorePath, { force: true });
+}
+
 console.log('\nALL v0.7 TESTS PASSED!');
 

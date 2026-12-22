@@ -6,12 +6,25 @@ import {
   ZoteroNoteModuleKey,
 } from '../types/paper';
 
-export const ZOTERO_CONNECTOR_BASE = 'http://127.0.0.1:23119/connector';
+export const ZOTERO_CONNECTOR_BASES = [
+  'http://127.0.0.1:23119/connector',
+  'http://localhost:23119/connector',
+] as const;
+
+export const ZOTERO_CONNECTOR_BASE = ZOTERO_CONNECTOR_BASES[0];
 
 export const ZOTERO_API_HEADERS: Record<string, string> = {
   'Content-Type': 'application/json',
   'X-Zotero-Connector-API-Version': '3',
 };
+
+export interface ZoteroPingResult {
+  ok: boolean;
+  baseUrl?: string;
+  version?: string;
+  status?: number;
+  error?: string;
+}
 
 export interface ZoteroTargetCollection {
   id: string;
@@ -27,11 +40,13 @@ export interface ZoteroChildNote {
 export interface ZoteroSaveResult {
   ok: boolean;
   sessionID?: string;
+  baseUrl?: string;
   collectionName?: string;
   libraryName?: string;
   targets?: ZoteroTargetCollection[];
   noteCount: number;
   error?: string;
+  detail?: string;
 }
 
 function escapeHtmlBasic(raw: string): string {
@@ -329,27 +344,112 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    return await fetch(url, { credentials: 'omit', ...init, signal: ctrl.signal });
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function pingZoteroDesktop(timeoutMs = 900): Promise<boolean> {
-  try {
-    const resp = await fetchWithTimeout(`${ZOTERO_CONNECTOR_BASE}/ping`, { method: 'GET' }, timeoutMs);
-    return resp.ok;
-  } catch {
-    return false;
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function describeFetchError(err: unknown): string {
+  if (!err) return 'unknown error';
+  if (err instanceof Error) {
+    if (err.name === 'AbortError') return '请求超时';
+    return err.message || err.name;
   }
+  return String(err);
+}
+
+/**
+ * Probes Zotero desktop Connector API v3.
+ * Sends `X-Zotero-Connector-API-Version: 3` on both POST and GET because Zotero rejects
+ * or drops browser-extension requests carrying an `Origin` header without it.
+ */
+export async function probeZoteroDesktop(timeoutMs = 3000): Promise<ZoteroPingResult> {
+  let lastError = '';
+  let lastStatus: number | undefined;
+
+  for (let i = 0; i < ZOTERO_CONNECTOR_BASES.length; i++) {
+    const base = ZOTERO_CONNECTOR_BASES[i];
+    const maxAttempts = i === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // 1) Official Connector v3 style: POST with API version header
+      try {
+        const resp = await fetchWithTimeout(
+          `${base}/ping`,
+          {
+            method: 'POST',
+            headers: ZOTERO_API_HEADERS,
+            body: '{}',
+          },
+          timeoutMs
+        );
+        if (resp.ok) {
+          return {
+            ok: true,
+            baseUrl: base,
+            version: resp.headers?.get?.('X-Zotero-Version') || undefined,
+            status: resp.status,
+          };
+        }
+        lastStatus = resp.status;
+        lastError = `POST ${base}/ping -> HTTP ${resp.status}`;
+      } catch (err) {
+        lastError = `POST ${base}/ping -> ${describeFetchError(err)}`;
+      }
+
+      // 2) Compatibility fallback: GET with API version header
+      try {
+        const resp = await fetchWithTimeout(
+          `${base}/ping`,
+          {
+            method: 'GET',
+            headers: { 'X-Zotero-Connector-API-Version': '3' },
+          },
+          timeoutMs
+        );
+        if (resp.ok) {
+          return {
+            ok: true,
+            baseUrl: base,
+            version: resp.headers?.get?.('X-Zotero-Version') || undefined,
+            status: resp.status,
+          };
+        }
+        lastStatus = resp.status;
+        lastError = `GET ${base}/ping -> HTTP ${resp.status}`;
+      } catch (err) {
+        lastError = `GET ${base}/ping -> ${describeFetchError(err)}`;
+      }
+
+      if (attempt < maxAttempts) {
+        await sleepMs(120);
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    status: lastStatus,
+    error: lastError || '无法连接 127.0.0.1:23119 / localhost:23119',
+  };
+}
+
+export async function pingZoteroDesktop(timeoutMs = 3000): Promise<boolean> {
+  return (await probeZoteroDesktop(timeoutMs)).ok;
 }
 
 export async function getZoteroSelectedCollection(
-  timeoutMs = 1500
+  timeoutMs = 3000,
+  baseUrl: string = ZOTERO_CONNECTOR_BASE
 ): Promise<{ name: string; libraryName?: string; targets: ZoteroTargetCollection[] } | null> {
   try {
     const resp = await fetchWithTimeout(
-      `${ZOTERO_CONNECTOR_BASE}/getSelectedCollection`,
+      `${baseUrl}/getSelectedCollection`,
       {
         method: 'POST',
         headers: ZOTERO_API_HEADERS,
@@ -382,6 +482,31 @@ export async function getZoteroSelectedCollection(
   }
 }
 
+export async function testZoteroDesktopConnection(): Promise<{
+  ok: boolean;
+  collectionName?: string;
+  libraryName?: string;
+  version?: string;
+  baseUrl?: string;
+  error?: string;
+}> {
+  const probe = await probeZoteroDesktop(3000);
+  if (!probe.ok || !probe.baseUrl) {
+    return {
+      ok: false,
+      error: probe.error || '无法连接 Zotero 本地服务（端口 23119）',
+    };
+  }
+  const col = await getZoteroSelectedCollection(3000, probe.baseUrl);
+  return {
+    ok: true,
+    baseUrl: probe.baseUrl,
+    version: probe.version,
+    collectionName: col?.name || '我的文库',
+    libraryName: col?.libraryName,
+  };
+}
+
 export async function savePaperToZoteroDesktop(
   paper: ExtractedPaper,
   opts: {
@@ -389,16 +514,18 @@ export async function savePaperToZoteroDesktop(
     notes?: ZoteroChildNote[];
   }
 ): Promise<ZoteroSaveResult> {
-  const alive = await pingZoteroDesktop(900);
-  if (!alive) {
+  const probe = await probeZoteroDesktop(3000);
+  if (!probe.ok) {
     return {
       ok: false,
       noteCount: 0,
       error: 'ZOTERO_NOT_RUNNING',
+      detail: probe.error,
     };
   }
 
-  const col = await getZoteroSelectedCollection(1500);
+  const activeBase = probe.baseUrl || ZOTERO_CONNECTOR_BASE;
+  const col = await getZoteroSelectedCollection(3000, activeBase);
   const sessionID = `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const payload = buildZoteroSaveItemsPayload(paper, {
     sessionID,
@@ -408,18 +535,19 @@ export async function savePaperToZoteroDesktop(
 
   try {
     const resp = await fetchWithTimeout(
-      `${ZOTERO_CONNECTOR_BASE}/saveItems`,
+      `${activeBase}/saveItems`,
       {
         method: 'POST',
         headers: ZOTERO_API_HEADERS,
         body: JSON.stringify(payload),
       },
-      8000
+      10000
     );
     if (!resp.ok && resp.status !== 201) {
       const errText = await resp.text().catch(() => '');
       return {
         ok: false,
+        baseUrl: activeBase,
         noteCount: 0,
         error: `Zotero 返回异常 (${resp.status}): ${errText.slice(0, 160)}`,
       };
@@ -427,6 +555,7 @@ export async function savePaperToZoteroDesktop(
     return {
       ok: true,
       sessionID,
+      baseUrl: activeBase,
       collectionName: col?.name || '我的文库',
       libraryName: col?.libraryName,
       targets: col?.targets || [],
@@ -435,22 +564,27 @@ export async function savePaperToZoteroDesktop(
   } catch (err) {
     return {
       ok: false,
+      baseUrl: activeBase,
       noteCount: 0,
-      error: (err as Error)?.message || String(err),
+      error: describeFetchError(err),
     };
   }
 }
 
-export async function updateZoteroSessionTarget(sessionID: string, target: string): Promise<boolean> {
+export async function updateZoteroSessionTarget(
+  sessionID: string,
+  target: string,
+  baseUrl: string = ZOTERO_CONNECTOR_BASE
+): Promise<boolean> {
   try {
     const resp = await fetchWithTimeout(
-      `${ZOTERO_CONNECTOR_BASE}/updateSession`,
+      `${baseUrl}/updateSession`,
       {
         method: 'POST',
         headers: ZOTERO_API_HEADERS,
         body: JSON.stringify({ sessionID, target }),
       },
-      2500
+      3000
     );
     return resp.ok;
   } catch {

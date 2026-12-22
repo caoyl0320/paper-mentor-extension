@@ -633,6 +633,60 @@
           <label class="field-label mt-6">可选：EasyScholar SecretKey（留空也能查内置表与 OpenAlex 2yr-IF）</label>
           <input type="password" id="cfg-easyscholar-key" class="field-input" placeholder="填写后可自动拉取官方最新中科院分区与精确 JCR IF" autocomplete="off" />
 
+          <div class="settings-extra-card mt-8">
+            <div class="settings-extra-row">
+              <span class="section-subtitle" style="margin:0;">📚 Zotero 桌面直连检测（端口 23119）</span>
+              <button type="button" id="btn-test-zotero" class="secondary-btn btn-xs">🔌 测试 Zotero 连接</button>
+            </div>
+            <div id="zotero-test-status" class="field-help" style="margin-top:4px;">兼容 Zotero 6/7/8/9 Connector v3，自动回退 localhost 并支持目录切换。</div>
+          </div>
+
+          <hr class="divider" />
+          <div class="settings-extra-card">
+            <div class="settings-extra-row" style="margin-bottom:6px;">
+              <div class="section-subtitle" style="margin:0;">🔤 界面与阅读字体</div>
+              <button type="button" id="btn-reset-typography" class="ghost-btn btn-xs">↺ 恢复默认</button>
+            </div>
+
+            <div class="font-preset-row" id="cfg-font-scale-presets">
+              <button type="button" class="font-preset-btn" data-font-scale="0.95">紧凑 95%</button>
+              <button type="button" class="font-preset-btn active" data-font-scale="1.05">标准 105%</button>
+              <button type="button" class="font-preset-btn" data-font-scale="1.15">舒适 115%</button>
+              <button type="button" class="font-preset-btn" data-font-scale="1.25">大号 125%</button>
+              <button type="button" class="font-preset-btn" data-font-scale="1.40">超大护眼 140%</button>
+            </div>
+
+            <div class="font-slider-row mt-8">
+              <span class="field-label" style="margin:0;white-space:nowrap;">精细字号：</span>
+              <input type="range" id="cfg-font-scale-range" min="85" max="150" step="5" value="105" />
+              <span id="cfg-font-scale-label" class="font-scale-pill">105%</span>
+            </div>
+
+            <div class="font-grid-2 mt-8">
+              <div>
+                <label class="field-label">字体风格</label>
+                <select id="cfg-font-family" class="field-input">
+                  <option value="sans">系统默认无衬线（清爽现代）</option>
+                  <option value="serif">学术阅读衬线（长文护眼）</option>
+                  <option value="sharp">清晰黑体（高分屏锐利）</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">阅读行距</label>
+                <select id="cfg-line-height" class="field-input">
+                  <option value="compact">紧凑（1.5）</option>
+                  <option value="normal">标准（1.7）</option>
+                  <option value="relaxed">舒展护眼（1.9）</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="cfg-font-preview" class="font-preview-box mt-8">
+              <div class="font-preview-tag">实时排版预览（拖动或切换立即生效，点「保存设置」永久记忆）</div>
+              <div class="font-preview-text">PARP1–HPF1 复合物在 DNA 单链断裂位点触发丝氨酸特异性 ADP-核糖基化，显著调控局部染色质修复速率（Nature Communications, 2026）。</div>
+            </div>
+          </div>
+
           <hr class="divider" />
           <div class="settings-extra-card">
             <div class="section-subtitle" style="margin-bottom:4px;">🧹 本地缓存管理（已解除 Chrome 10MB 限制）</div>

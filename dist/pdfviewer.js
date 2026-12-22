@@ -25318,7 +25318,10 @@ var DEFAULT_SETTINGS = {
   authMode: DEFAULT_HOSTED_PROXY_URL ? "hosted_trial" : "byok",
   hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
   licenseCode: "",
-  hostedModel: "deepseek-chat"
+  hostedModel: "deepseek-chat",
+  uiFontScale: 1.05,
+  uiFontFamily: "sans",
+  uiLineHeight: "normal"
 };
 var SETTINGS_KEY = "paper_mentor_llm_settings_v1";
 var ANNOTATIONS_PREFIX = "paper_mentor_notes_v1:";

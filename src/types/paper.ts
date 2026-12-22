@@ -5,6 +5,9 @@ export type ProviderId =
   | 'openai_compat'
   | 'gemini';
 
+export type UiFontFamily = 'sans' | 'serif' | 'sharp';
+export type UiLineHeight = 'compact' | 'normal' | 'relaxed';
+
 export interface LlmSettings {
   provider: ProviderId;
   apiKey: string;
@@ -27,6 +30,10 @@ export interface LlmSettings {
   licenseCode?: string;
   hostedModel?: string;
   clientInstallId?: string;
+  /** v0.7 typography & reading comfort settings */
+  uiFontScale?: number; // 0.85 ~ 1.50, default 1.05
+  uiFontFamily?: UiFontFamily;
+  uiLineHeight?: UiLineHeight;
 }
 
 export interface PaperParagraph {

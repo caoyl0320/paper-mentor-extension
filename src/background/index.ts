@@ -1,7 +1,11 @@
 import { translateBatchTexts, translateSingleText } from '../lib/translate';
 import { fetchJournalMetricsAndOa } from '../lib/metrics';
 import { loadSettings } from '../lib/storage';
-import { savePaperToZoteroDesktop, updateZoteroSessionTarget } from '../lib/zoteroConnector';
+import {
+  savePaperToZoteroDesktop,
+  testZoteroDesktopConnection,
+  updateZoteroSessionTarget,
+} from '../lib/zoteroConnector';
 
 // Background service worker: manages Chrome Side Panel behavior and message relay between content script & side panel
 
@@ -138,8 +142,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === 'ZOTERO_TEST_CONNECTION') {
+    testZoteroDesktopConnection()
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
   if (message?.type === 'ZOTERO_UPDATE_COLLECTION' && message.sessionID && message.target) {
-    updateZoteroSessionTarget(String(message.sessionID), String(message.target))
+    updateZoteroSessionTarget(
+      String(message.sessionID),
+      String(message.target),
+      message.baseUrl ? String(message.baseUrl) : undefined
+    )
       .then((ok) => sendResponse({ ok }))
       .catch(() => sendResponse({ ok: false }));
     return true;

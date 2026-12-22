@@ -521,7 +521,10 @@
     authMode: DEFAULT_HOSTED_PROXY_URL ? "hosted_trial" : "byok",
     hostedProxyUrl: DEFAULT_HOSTED_PROXY_URL,
     licenseCode: "",
-    hostedModel: "deepseek-chat"
+    hostedModel: "deepseek-chat",
+    uiFontScale: 1.05,
+    uiFontFamily: "sans",
+    uiLineHeight: "normal"
   };
   var SETTINGS_KEY = "paper_mentor_llm_settings_v1";
   var METRICS_PREFIX = "paper_mentor_metrics_v1:";
@@ -904,7 +907,11 @@
   }
 
   // src/lib/zoteroConnector.ts
-  var ZOTERO_CONNECTOR_BASE = "http://127.0.0.1:23119/connector";
+  var ZOTERO_CONNECTOR_BASES = [
+    "http://127.0.0.1:23119/connector",
+    "http://localhost:23119/connector"
+  ];
+  var ZOTERO_CONNECTOR_BASE = ZOTERO_CONNECTOR_BASES[0];
   var ZOTERO_API_HEADERS = {
     "Content-Type": "application/json",
     "X-Zotero-Connector-API-Version": "3"
@@ -967,23 +974,89 @@
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      return await fetch(url, { ...init, signal: ctrl.signal });
+      return await fetch(url, { credentials: "omit", ...init, signal: ctrl.signal });
     } finally {
       clearTimeout(timer);
     }
   }
-  async function pingZoteroDesktop(timeoutMs = 900) {
-    try {
-      const resp = await fetchWithTimeout(`${ZOTERO_CONNECTOR_BASE}/ping`, { method: "GET" }, timeoutMs);
-      return resp.ok;
-    } catch {
-      return false;
-    }
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
-  async function getZoteroSelectedCollection(timeoutMs = 1500) {
+  function describeFetchError(err) {
+    if (!err) return "unknown error";
+    if (err instanceof Error) {
+      if (err.name === "AbortError") return "请求超时";
+      return err.message || err.name;
+    }
+    return String(err);
+  }
+  async function probeZoteroDesktop(timeoutMs = 3e3) {
+    let lastError = "";
+    let lastStatus;
+    for (let i = 0; i < ZOTERO_CONNECTOR_BASES.length; i++) {
+      const base = ZOTERO_CONNECTOR_BASES[i];
+      const maxAttempts = i === 0 ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const resp = await fetchWithTimeout(
+            `${base}/ping`,
+            {
+              method: "POST",
+              headers: ZOTERO_API_HEADERS,
+              body: "{}"
+            },
+            timeoutMs
+          );
+          if (resp.ok) {
+            return {
+              ok: true,
+              baseUrl: base,
+              version: resp.headers?.get?.("X-Zotero-Version") || void 0,
+              status: resp.status
+            };
+          }
+          lastStatus = resp.status;
+          lastError = `POST ${base}/ping -> HTTP ${resp.status}`;
+        } catch (err) {
+          lastError = `POST ${base}/ping -> ${describeFetchError(err)}`;
+        }
+        try {
+          const resp = await fetchWithTimeout(
+            `${base}/ping`,
+            {
+              method: "GET",
+              headers: { "X-Zotero-Connector-API-Version": "3" }
+            },
+            timeoutMs
+          );
+          if (resp.ok) {
+            return {
+              ok: true,
+              baseUrl: base,
+              version: resp.headers?.get?.("X-Zotero-Version") || void 0,
+              status: resp.status
+            };
+          }
+          lastStatus = resp.status;
+          lastError = `GET ${base}/ping -> HTTP ${resp.status}`;
+        } catch (err) {
+          lastError = `GET ${base}/ping -> ${describeFetchError(err)}`;
+        }
+        if (attempt < maxAttempts) {
+          await sleepMs(120);
+        }
+      }
+    }
+    return {
+      ok: false,
+      status: lastStatus,
+      error: lastError || "无法连接 127.0.0.1:23119 / localhost:23119"
+    };
+  }
+  async function getZoteroSelectedCollection(timeoutMs = 3e3, baseUrl = ZOTERO_CONNECTOR_BASE) {
     try {
       const resp = await fetchWithTimeout(
-        `${ZOTERO_CONNECTOR_BASE}/getSelectedCollection`,
+        `${baseUrl}/getSelectedCollection`,
         {
           method: "POST",
           headers: ZOTERO_API_HEADERS,
@@ -1007,16 +1080,35 @@
       return null;
     }
   }
+  async function testZoteroDesktopConnection() {
+    const probe = await probeZoteroDesktop(3e3);
+    if (!probe.ok || !probe.baseUrl) {
+      return {
+        ok: false,
+        error: probe.error || "无法连接 Zotero 本地服务（端口 23119）"
+      };
+    }
+    const col = await getZoteroSelectedCollection(3e3, probe.baseUrl);
+    return {
+      ok: true,
+      baseUrl: probe.baseUrl,
+      version: probe.version,
+      collectionName: col?.name || "我的文库",
+      libraryName: col?.libraryName
+    };
+  }
   async function savePaperToZoteroDesktop(paper, opts) {
-    const alive = await pingZoteroDesktop(900);
-    if (!alive) {
+    const probe = await probeZoteroDesktop(3e3);
+    if (!probe.ok) {
       return {
         ok: false,
         noteCount: 0,
-        error: "ZOTERO_NOT_RUNNING"
+        error: "ZOTERO_NOT_RUNNING",
+        detail: probe.error
       };
     }
-    const col = await getZoteroSelectedCollection(1500);
+    const activeBase = probe.baseUrl || ZOTERO_CONNECTOR_BASE;
+    const col = await getZoteroSelectedCollection(3e3, activeBase);
     const sessionID = `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const payload = buildZoteroSaveItemsPayload(paper, {
       sessionID,
@@ -1025,18 +1117,19 @@
     });
     try {
       const resp = await fetchWithTimeout(
-        `${ZOTERO_CONNECTOR_BASE}/saveItems`,
+        `${activeBase}/saveItems`,
         {
           method: "POST",
           headers: ZOTERO_API_HEADERS,
           body: JSON.stringify(payload)
         },
-        8e3
+        1e4
       );
       if (!resp.ok && resp.status !== 201) {
         const errText = await resp.text().catch(() => "");
         return {
           ok: false,
+          baseUrl: activeBase,
           noteCount: 0,
           error: `Zotero 返回异常 (${resp.status}): ${errText.slice(0, 160)}`
         };
@@ -1044,6 +1137,7 @@
       return {
         ok: true,
         sessionID,
+        baseUrl: activeBase,
         collectionName: col?.name || "我的文库",
         libraryName: col?.libraryName,
         targets: col?.targets || [],
@@ -1052,21 +1146,22 @@
     } catch (err) {
       return {
         ok: false,
+        baseUrl: activeBase,
         noteCount: 0,
-        error: err?.message || String(err)
+        error: describeFetchError(err)
       };
     }
   }
-  async function updateZoteroSessionTarget(sessionID, target) {
+  async function updateZoteroSessionTarget(sessionID, target, baseUrl = ZOTERO_CONNECTOR_BASE) {
     try {
       const resp = await fetchWithTimeout(
-        `${ZOTERO_CONNECTOR_BASE}/updateSession`,
+        `${baseUrl}/updateSession`,
         {
           method: "POST",
           headers: ZOTERO_API_HEADERS,
           body: JSON.stringify({ sessionID, target })
         },
-        2500
+        3e3
       );
       return resp.ok;
     } catch {
@@ -1184,8 +1279,16 @@
       }).then((result) => sendResponse(result)).catch((err) => sendResponse({ ok: false, noteCount: 0, error: String(err) }));
       return true;
     }
+    if (message?.type === "ZOTERO_TEST_CONNECTION") {
+      testZoteroDesktopConnection().then((result) => sendResponse(result)).catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
     if (message?.type === "ZOTERO_UPDATE_COLLECTION" && message.sessionID && message.target) {
-      updateZoteroSessionTarget(String(message.sessionID), String(message.target)).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
+      updateZoteroSessionTarget(
+        String(message.sessionID),
+        String(message.target),
+        message.baseUrl ? String(message.baseUrl) : void 0
+      ).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
       return true;
     }
     return false;
