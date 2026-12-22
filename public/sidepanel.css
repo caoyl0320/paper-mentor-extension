@@ -2535,6 +2535,19 @@ body {
 /* ==================== v0.5 References Section in Attachments Tab ==================== */
 .ref-section-card {
   margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+}
+
+.ref-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: #ffffff;
+  padding: 10px 0 8px 0;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
 }
 
 .ref-header-row {
@@ -2577,8 +2590,35 @@ body {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  margin-top: 8px;
-  max-height: none;
+  margin-top: 0;
+  padding: 8px 4px 4px 0;
+  min-height: 240px;
+  max-height: calc(100vh - 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.ref-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ref-list::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
+.ref-list::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+#app.topbar-compact .ref-list {
+  max-height: calc(100vh - 185px);
+}
+
+#app.topbar-fullscreen .ref-list {
+  max-height: calc(100vh - 145px);
 }
 
 .ref-card {

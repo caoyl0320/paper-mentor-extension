@@ -323,22 +323,24 @@
 
         <!-- References Section (replaces duplicated Data Availability, which is unified under Methods Breakdown) -->
         <div id="references-section" class="action-card ref-section-card">
-          <div class="ref-header-row">
-            <div class="ref-header-left">
-              <span class="section-subtitle" style="margin:0;">📚 参考文献（References）</span>
-              <span id="ref-count-badge" class="badge badge-slate">0 篇</span>
+          <div class="ref-sticky-top">
+            <div class="ref-header-row">
+              <div class="ref-header-left">
+                <span class="section-subtitle" style="margin:0;">📚 参考文献（References）</span>
+                <span id="ref-count-badge" class="badge badge-slate">0 篇</span>
+              </div>
+              <div class="ref-header-actions">
+                <button type="button" id="btn-ref-batch-translate" class="secondary-btn btn-xs" title="批量翻译当前筛选出的参考文献标题（单次最多25条）">🌐 批量翻译</button>
+                <button type="button" id="btn-ref-fullscreen" class="ghost-btn btn-xs" title="占满整个右侧面板阅读参考文献">⤢ 占屏</button>
+              </div>
             </div>
-            <div class="ref-header-actions">
-              <button type="button" id="btn-ref-batch-translate" class="secondary-btn btn-xs" title="批量翻译当前筛选出的参考文献标题（单次最多25条）">🌐 批量翻译</button>
-              <button type="button" id="btn-ref-fullscreen" class="ghost-btn btn-xs" title="占满整个右侧面板阅读参考文献">⤢ 占屏</button>
-            </div>
-          </div>
-          <div class="ref-filter-row">
-            <input type="search" id="ref-search-input" class="field-input" placeholder="🔍 输入编号（如 16）回车定位，或搜关键词/期刊..." />
-            <button type="button" id="btn-ref-search-go" class="primary-btn btn-xs" title="精准定位并高亮跳转">定位</button>
-            <div id="ref-scope-chips" class="chip-row">
-              <button type="button" class="chip active" data-ref-scope="all">全部</button>
-              <button type="button" class="chip" data-ref-scope="intro">仅引言引用</button>
+            <div class="ref-filter-row">
+              <input type="search" id="ref-search-input" class="field-input" placeholder="🔍 输入编号（如 16）回车定位，或搜关键词/期刊..." />
+              <button type="button" id="btn-ref-search-go" class="primary-btn btn-xs" title="精准定位并高亮跳转">定位</button>
+              <div id="ref-scope-chips" class="chip-row">
+                <button type="button" class="chip active" data-ref-scope="all">全部</button>
+                <button type="button" class="chip" data-ref-scope="intro">仅引言引用</button>
+              </div>
             </div>
           </div>
           <div id="references-list" class="ref-list"></div>

@@ -67423,12 +67423,16 @@ function jumpToMatchingReference() {
   const inputEl = document.getElementById("ref-search-input");
   if (inputEl) refSearchQuery = inputEl.value || "";
   renderReferencesSection();
+  const listEl = document.getElementById("references-list");
   const firstCard = document.querySelector("#references-list .ref-card");
   if (!firstCard) {
     showBanner(refSearchQuery.trim() ? `未找到匹配「${refSearchQuery.trim()}」的参考文献。` : "请输入文献编号或关键词后再定位。", { error: true });
     return;
   }
-  firstCard.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (listEl) {
+    listEl.scrollTop = 0;
+  }
+  firstCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
   firstCard.classList.remove("ref-card-flash");
   void firstCard.offsetWidth;
   firstCard.classList.add("ref-card-flash");

@@ -1491,6 +1491,13 @@ const docsHtml = fs.readFileSync(path.join(process.cwd(), 'docs', 'index.html'),
 if (!docsHtml.includes('PaperMentor-v0.6.0-chrome.zip')) {
   throw new Error('docs/index.html missing direct download link to PaperMentor-v0.6.0-chrome.zip');
 }
+if (!spHtmlV6.includes('class="ref-sticky-top"')) {
+  throw new Error('sidepanel.html missing .ref-sticky-top wrapper for pinned references search bar');
+}
+const spCssV6 = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.css'), 'utf8');
+if (!/\.ref-list\s*\{[^}]*overflow-y:\s*auto/s.test(spCssV6)) {
+  throw new Error('sidepanel.css .ref-list missing independent overflow-y: auto scrollbar');
+}
 console.log('v0.6 multi-discipline publishers, metrics DB, settings controls & download page tests passed');
 
 console.log('\nALL v0.6 TESTS PASSED!');
