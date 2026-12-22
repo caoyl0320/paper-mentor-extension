@@ -40,7 +40,9 @@ body {
 }
 
 .mt-6 { margin-top: 6px; }
+.mt-8 { margin-top: 8px; }
 .mt-10 { margin-top: 10px; }
+.mt-12 { margin-top: 12px; }
 
 /* Header & Navigation */
 .topbar {
@@ -2948,7 +2950,14 @@ body {
   accent-color: #0d9488;
 }
 
-/* ==================== v0.7 Locked-Top Figure Viewer & Independent Scrollable Breakdown ==================== */
+/* ==================== v0.7 Socratic Action Bar Spacing ==================== */
+.socratic-action-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+/* ==================== v0.7 Locked-Top Figure Viewer & Bidirectional Resize ==================== */
 .fig-split-layout {
   display: flex;
   flex-direction: column;
@@ -2970,14 +2979,109 @@ body {
   box-shadow: none;
 }
 
-.fig-sticky-top .fig-canvas-wrap {
-  max-height: 255px;
-  overflow: auto;
-  transition: max-height 0.18s ease;
+.fig-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 1px 2px;
 }
 
-.fig-sticky-top.compact-fig .fig-canvas-wrap {
-  max-height: 165px;
+.fig-zoom-group .mini-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  min-width: 24px;
+}
+
+.fig-zoom-group .mini-btn.primary {
+  background: #0d9488;
+  color: #ffffff;
+  border-radius: 5px;
+}
+
+.fig-zoom-readout {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f766e;
+  min-width: 36px;
+  text-align: center;
+  user-select: none;
+}
+
+.fig-canvas-frame {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f8fafc;
+  margin-top: 6px;
+}
+
+.fig-resize-handle {
+  height: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  transition: background 0.14s ease;
+}
+
+.fig-resize-handle.top {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.fig-resize-handle.bottom {
+  border-top: 1px solid #e2e8f0;
+}
+
+.fig-resize-handle:hover,
+.fig-resize-handle.dragging {
+  background: #ccfbf1;
+}
+
+.fig-resize-pill {
+  width: 44px;
+  height: 3px;
+  border-radius: 999px;
+  background: #94a3b8;
+  transition: background 0.14s ease, width 0.14s ease;
+}
+
+.fig-resize-handle:hover .fig-resize-pill,
+.fig-resize-handle.dragging .fig-resize-pill {
+  background: #0d9488;
+  width: 62px;
+}
+
+.fig-sticky-top .fig-canvas-wrap {
+  height: 280px;
+  max-height: none;
+  overflow: auto;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fig-sticky-top .fig-canvas-wrap.percent-mode {
+  display: block;
+}
+
+.fig-hd-img.fit-mode {
+  height: 100%;
+  width: auto !important;
+  max-width: 100%;
+  object-fit: contain;
+  margin: 0 auto;
+  display: block;
 }
 
 .fig-explain-action-row {
@@ -2993,8 +3097,8 @@ body {
 .fig-explain-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
-  min-height: 220px;
-  max-height: calc(100vh - 440px);
+  min-height: 160px;
+  max-height: calc(100vh - 460px);
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
 }
@@ -3009,11 +3113,11 @@ body {
 }
 
 #app.topbar-compact .fig-explain-scroll {
-  max-height: calc(100vh - 300px);
+  max-height: calc(100vh - 340px);
 }
 
 #app.topbar-fullscreen .fig-explain-scroll {
-  max-height: calc(100vh - 260px);
+  max-height: calc(100vh - 300px);
 }
 
 

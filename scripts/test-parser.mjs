@@ -1662,5 +1662,105 @@ try {
   fs.rmSync(tmpV7SocPath, { force: true });
 }
 
+// 8. v0.7 refinements: Word (.doc) export, Figure zoom/resize & Socratic spacing
+const tmpV7WordPath = path.join(process.cwd(), 'scripts', '.tmp-v7-word.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/wordExport.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7WordPath,
+  });
+  const { buildFullReportWordHtml, buildPptScriptWordHtml } = await import(
+    pathToFileURL(tmpV7WordPath).href + `?t=${Date.now()}`
+  );
+  const wPaper = {
+    cacheKey: 'doi:10.1038/word-test',
+    url: 'https://www.nature.com/articles/word-test',
+    hostname: 'www.nature.com',
+    publisher: 'Nature Portfolio',
+    journal: 'Nature Communications',
+    title: 'Word Export Test Paper',
+    doi: '10.1038/word-test',
+    authors: ['Alice Smith'],
+    publishedDate: '2026-04-01',
+    abstractText: 'Abstract text here.',
+    paragraphs: [],
+    figures: [],
+    attachments: [],
+    accessions: [],
+    dataAvailabilityText: '',
+    codeAvailabilityText: '',
+    peerReviewHtmlText: '',
+    references: [],
+    extractedAt: Date.now(),
+  };
+  const wCache = {
+    cacheKey: wPaper.cacheKey,
+    title: wPaper.title,
+    doi: wPaper.doi,
+    url: wPaper.url,
+    updatedAt: Date.now(),
+    overviewMarkdown: '## 总结\nWord 报告测试。',
+    paragraphs: {},
+    figures: {},
+    chatHistory: [],
+    methodsBreakdown: {
+      generatedAt: Date.now(),
+      summary: 'Test method summary',
+      reagents: [{ category: '蛋白', name: 'PARP1', sourceOrCatalog: 'Sigma P123', usage: '100 nM' }],
+      instrumentsAndSoftware: [],
+      sopSteps: [],
+    },
+  };
+  const reportDoc = buildFullReportWordHtml(wPaper, wCache, [], ['overview', 'methods']);
+  if (
+    !reportDoc.includes('urn:schemas-microsoft-com:office:word') ||
+    !reportDoc.includes('Word 报告测试') ||
+    !reportDoc.includes('Sigma P123')
+  ) {
+    throw new Error('buildFullReportWordHtml missing expected Word namespace or content');
+  }
+  const scriptDoc = buildPptScriptWordHtml(wPaper, {
+    theme: 'navy',
+    generatedAt: Date.now(),
+    paperTitle: wPaper.title,
+    journal: wPaper.journal,
+    doi: wPaper.doi,
+    relatedLiterature: [],
+    slides: [
+      {
+        slideId: 's1',
+        slideIndex: 1,
+        kind: 'cover',
+        sectionTag: '封面',
+        actionTitle: 'PARP1 动态机制',
+        bullets: ['要点A'],
+        speakerNotes: '大家好，今天汇报 PARP1。',
+      },
+    ],
+  });
+  if (!scriptDoc.includes('urn:schemas-microsoft-com:office:word') || !scriptDoc.includes('大家好，今天汇报 PARP1')) {
+    throw new Error('buildPptScriptWordHtml missing expected speaker notes');
+  }
+
+  const spHtmlRef = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.html'), 'utf8');
+  for (const tok of ['id="btn-export-ppt-script-word"', 'id="btn-download-word"', 'socratic-action-bar']) {
+    if (!spHtmlRef.includes(tok)) {
+      throw new Error(`sidepanel.html missing v0.7 refinement token: ${tok}`);
+    }
+  }
+  const spCssRef = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.css'), 'utf8');
+  for (const tok of ['.mt-8', '.fig-resize-handle', '.fig-hd-img.fit-mode', '.socratic-action-bar']) {
+    if (!spCssRef.includes(tok)) {
+      throw new Error(`sidepanel.css missing v0.7 refinement selector: ${tok}`);
+    }
+  }
+  console.log('v0.7 Word (.doc) export, Figure zoom/resize & Socratic spacing tests passed');
+} finally {
+  fs.rmSync(tmpV7WordPath, { force: true });
+}
+
 console.log('\nALL v0.7 TESTS PASSED!');
 

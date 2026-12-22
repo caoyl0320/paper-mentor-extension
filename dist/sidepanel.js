@@ -65647,11 +65647,11 @@ function buildBibtexCitation(paper) {
   const firstAuthorToken = (paper.authors?.[0] || "paper").split(/[,\s]+/).filter(Boolean)[0]?.replace(/[^a-zA-Z0-9]/g, "") || "paper";
   const titleToken = (paper.title || "study").split(/\W+/).find((w) => w.length >= 4) || "study";
   const citeKey = `${firstAuthorToken}${year}${titleToken}`;
-  const esc = (s) => s.replace(/([{}])/g, "\\$1").replace(/\s+/g, " ").trim();
+  const esc2 = (s) => s.replace(/([{}])/g, "\\$1").replace(/\s+/g, " ").trim();
   const fields = [];
-  if (paper.title) fields.push(`  title = {${esc(paper.title)}}`);
-  if (paper.authors?.length) fields.push(`  author = {${paper.authors.map(esc).join(" and ")}}`);
-  if (paper.journal) fields.push(`  journal = {${esc(paper.journal)}}`);
+  if (paper.title) fields.push(`  title = {${esc2(paper.title)}}`);
+  if (paper.authors?.length) fields.push(`  author = {${paper.authors.map(esc2).join(" and ")}}`);
+  if (paper.journal) fields.push(`  journal = {${esc2(paper.journal)}}`);
   fields.push(`  year = {${year}}`);
   if (paper.doi) fields.push(`  doi = {${paper.doi.trim()}}`);
   if (paper.url) fields.push(`  url = {${paper.url.trim()}}`);
@@ -65980,6 +65980,225 @@ function parseSocraticQaResponse(raw) {
   })).filter((it) => it.question.length > 0);
 }
 
+// src/lib/wordExport.ts
+function esc(raw) {
+  return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function sanitizeFileSlug2(raw) {
+  return (raw || "paper").replace(/[^a-zA-Z0-9\u4e00-\u9fa5\-_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 46) || "paper";
+}
+function wrapWordDocument(title, bodyHtml) {
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(title)}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 2.0cm 2.0cm 2.0cm 2.0cm;
+    }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", "SimSun", Arial, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.65;
+      color: #1e293b;
+    }
+    h1 {
+      font-size: 18pt;
+      color: #0f172a;
+      border-bottom: 2pt solid #0d9488;
+      padding-bottom: 6pt;
+      margin-top: 0;
+      margin-bottom: 10pt;
+    }
+    h2 {
+      font-size: 13.5pt;
+      color: #0f766e;
+      border-left: 3.5pt solid #0d9488;
+      padding-left: 8pt;
+      margin-top: 16pt;
+      margin-bottom: 8pt;
+    }
+    h3 {
+      font-size: 11.5pt;
+      color: #0f172a;
+      margin-top: 12pt;
+      margin-bottom: 5pt;
+    }
+    h4 {
+      font-size: 10.5pt;
+      color: #334155;
+      margin-top: 9pt;
+      margin-bottom: 4pt;
+    }
+    p {
+      margin: 4pt 0 6pt 0;
+      text-align: justify;
+    }
+    ul, ol {
+      margin: 4pt 0 8pt 18pt;
+      padding: 0;
+    }
+    li {
+      margin-bottom: 3pt;
+    }
+    a {
+      color: #0284c7;
+      text-decoration: underline;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8pt 0 12pt 0;
+      font-size: 9.5pt;
+    }
+    th, td {
+      border: 0.75pt solid #cbd5e1;
+      padding: 5pt 7pt;
+      vertical-align: top;
+      text-align: left;
+    }
+    th {
+      background-color: #f0fdfa;
+      color: #0f766e;
+      font-weight: bold;
+    }
+    .meta-table td.label {
+      width: 82pt;
+      background-color: #f8fafc;
+      font-weight: bold;
+      color: #334155;
+    }
+    blockquote, .callout {
+      margin: 6pt 0 8pt 0;
+      padding: 6pt 10pt;
+      background-color: #f0fdfa;
+      border-left: 3pt solid #0d9488;
+      color: #134e4a;
+    }
+    .slide-card {
+      margin: 10pt 0 14pt 0;
+      padding: 9pt 12pt;
+      border: 0.75pt solid #cbd5e1;
+      background-color: #f8fafc;
+    }
+    .slide-tag {
+      font-size: 9pt;
+      color: #0f766e;
+      font-weight: bold;
+    }
+    .notes-box {
+      margin-top: 6pt;
+      padding: 6pt 10pt;
+      background-color: #fffbeb;
+      border-left: 3pt solid #d97706;
+      color: #78350f;
+    }
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 9.5pt;
+      background-color: #f1f5f9;
+      padding: 0 3pt;
+    }
+    .footer-note {
+      margin-top: 18pt;
+      padding-top: 6pt;
+      border-top: 0.75pt solid #e2e8f0;
+      font-size: 8.5pt;
+      color: #64748b;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  ${bodyHtml}
+  <div class="footer-note">本文档由 PaperMentor v0.7 研读导师自动导出，可直接用 Microsoft Word 或 WPS Office 编辑排版。</div>
+</body>
+</html>`;
+}
+function buildMetaTableHtml(paper) {
+  const rows = [
+    ["期刊 / 出版商", esc(paper.journal || paper.publisher || "-")],
+    ["第一 / 通讯作者", esc((paper.authors || []).slice(0, 6).join(", ") || "-")],
+    ["发表日期", esc(paper.publishedDate || "-")]
+  ];
+  if (paper.doi) {
+    const doiUrl = `https://doi.org/${paper.doi.replace(/^doi:\s*/i, "")}`;
+    rows.push(["DOI", `<a href="${esc(doiUrl)}">${esc(paper.doi)}</a>`]);
+  }
+  if (paper.url) {
+    rows.push(["原文链接", `<a href="${esc(paper.url)}">${esc(paper.url)}</a>`]);
+  }
+  return `<table class="meta-table">
+    ${rows.map(([k, v]) => `<tr><td class="label">${k}</td><td>${v}</td></tr>`).join("\n")}
+  </table>`;
+}
+function buildFullReportWordHtml(paper, cache, annotations, modules) {
+  const childNotes = buildZoteroChildNotesHtml(paper, cache, annotations, modules);
+  const parts = [
+    `<h1>${esc(paper.title || "PaperMentor 论文研读报告")}</h1>`,
+    buildMetaTableHtml(paper)
+  ];
+  if (paper.abstractText) {
+    parts.push(`<div class="callout"><strong>原文摘要 (Abstract)：</strong>${esc(paper.abstractText)}</div>`);
+  }
+  if (childNotes.length === 0) {
+    parts.push(`<p>当前勾选的模块暂无已生成内容，请先运行「全文概览」「逐段精讲」「图表解析」「方法拆解」或「苏格拉底提问」后再导出。</p>`);
+  } else {
+    for (const note of childNotes) {
+      parts.push(`<div class="section-block">${note.note}</div>`);
+    }
+  }
+  if (modules.includes("methods") && cache.methodsBreakdown?.reagents?.length) {
+    const rRows = cache.methodsBreakdown.reagents.map((r) => {
+      const nameCell = r.productUrl ? `<a href="${esc(r.productUrl)}">${esc(r.name)}</a>` : esc(r.name);
+      return `<tr><td>${esc(r.category)}</td><td>${nameCell}</td><td>${esc(r.sourceOrCatalog || "-")}</td><td>${esc(r.usage || "-")}</td></tr>`;
+    }).join("\n");
+    parts.push(
+      `<h3>附表：关键试剂清单（可编辑表格）</h3>
+      <table>
+        <thead><tr><th>类别</th><th>试剂 / 蛋白 / 材料</th><th>来源 / 货号</th><th>用途 / 条件</th></tr></thead>
+        <tbody>${rRows}</tbody>
+      </table>`
+    );
+  }
+  return wrapWordDocument(`${paper.title} - PaperMentor 研读报告`, parts.join("\n"));
+}
+function buildPptScriptWordHtml(paper, deck) {
+  const parts = [
+    `<h1>${esc(paper.title)} — 组会汇报全套口述讲稿</h1>`,
+    buildMetaTableHtml(paper),
+    `<p><strong>幻灯片总数：</strong>共 ${deck.slides.length} 页 ｜ <strong>生成时间：</strong>${esc(new Date(deck.generatedAt || Date.now()).toLocaleString("zh-CN"))}</p>`
+  ];
+  for (const s of deck.slides) {
+    const bulletsHtml = (s.bullets || []).length ? `<ul>${s.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : "";
+    const notesHtml = s.speakerNotes ? `<div class="notes-box"><strong>🎙️ 演讲思路与口述话术：</strong><br/>${esc(s.speakerNotes).replace(/\n/g, "<br/>")}</div>` : "";
+    parts.push(
+      `<div class="slide-card">
+        <div class="slide-tag">第 ${s.slideIndex} 页 · ${esc(s.sectionTag)}</div>
+        <h3 style="margin-top:3pt;">${esc(s.actionTitle)}</h3>
+        ${s.subtitle ? `<p><em>${esc(s.subtitle)}</em></p>` : ""}
+        ${bulletsHtml}
+        ${s.highlightCallout ? `<div class="callout"><strong>核心亮点：</strong>${esc(s.highlightCallout)}</div>` : ""}
+        ${notesHtml}
+      </div>`
+    );
+  }
+  return wrapWordDocument(`${paper.title} - 组会口述讲稿`, parts.join("\n"));
+}
+function downloadWordDocument(htmlContent, baseTitle, suffix = "研读报告") {
+  const blob = new Blob(["\uFEFF", htmlContent], { type: "application/msword;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${sanitizeFileSlug2(baseTitle)}_${suffix}.doc`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+
 // src/sidepanel/index.ts
 var currentTabId = null;
 var currentPaper = null;
@@ -65995,7 +66214,8 @@ var currentPageTransActive = false;
 var currentTopbarMode = "normal";
 var currentVoiceSubMode = "live";
 var selectedSocraticFocus = "all";
-var figCompactMode = false;
+var figZoomMode = "fit";
+var figCanvasHeightPx = 280;
 var lastZoteroSessionId = null;
 var zoteroToastHideTimer = null;
 var hiddenParaTransIds = /* @__PURE__ */ new Set();
@@ -66806,30 +67026,45 @@ function renderFiguresPane() {
     cachedFigTrans && cachedFigTrans.lang === targetLang && cachedFigTrans.captionText
   );
   const showFigTrans = hasMatchingFigTrans && !hiddenFigTransIds.has(fig.id);
+  const clampFigHeight = (h) => Math.max(140, Math.min(Math.round(window.innerHeight * 0.72), Math.round(h)));
+  figCanvasHeightPx = clampFigHeight(figCanvasHeightPx);
+  const explainOffset = currentTopbarMode === "fullscreen" ? 170 : currentTopbarMode === "compact" ? 210 : 350;
   container.innerHTML = `
     <div class="fig-split-layout">
-      <div id="fig-sticky-top" class="fig-sticky-top ${figCompactMode ? "compact-fig" : ""}">
+      <div id="fig-sticky-top" class="fig-sticky-top">
         <div class="fig-viewer-card">
           <div class="fig-viewer-header">
             <div class="fig-title-text">${escapeHtml2(fig.title)}</div>
             <div class="fig-viewer-tools">
-              <button type="button" class="mini-btn primary" id="btn-open-page-lightbox" title="在左侧宽屏网页弹出可无级滚轮缩放的高清原图，左右同屏对照读">🔍 左侧网页大屏高清缩放看图</button>
-              <button type="button" class="mini-btn" id="btn-zoom-cycle">🔎 面板缩放: ${currentZoomPercent}%</button>
-              <button type="button" class="mini-btn" id="btn-fig-height-toggle" title="切换上方固定图区高度（紧凑/标准）">${figCompactMode ? "↕ 标准图区" : "↕ 紧凑图区"}</button>
-              <button type="button" class="mini-btn" id="btn-scroll-to-fig">📍 定位网页</button>
-              <span class="badge badge-teal">已关联正文 ${fig.referencingParagraphIds.length} 段</span>
+              <div class="fig-zoom-group" role="group" aria-label="图片缩放">
+                <button type="button" class="mini-btn" id="btn-fig-zoom-out" title="缩小图片">－</button>
+                <button type="button" class="mini-btn ${figZoomMode === "fit" ? "primary" : ""}" id="btn-fig-zoom-fit" title="自动等比适应当前窗口，一眼看全整张图">🖼️ 适应整图</button>
+                <span id="fig-zoom-readout" class="fig-zoom-readout">${figZoomMode === "fit" ? "适应" : `${currentZoomPercent}%`}</span>
+                <button type="button" class="mini-btn" id="btn-fig-zoom-in" title="放大图片看细节">＋</button>
+              </div>
+              <button type="button" class="mini-btn" id="btn-open-page-lightbox" title="在左侧宽屏网页弹出可无级滚轮缩放的高清原图">🔍 左侧大屏</button>
+              <button type="button" class="mini-btn" id="btn-scroll-to-fig">📍 定位</button>
+              <span class="badge badge-teal">关联 ${fig.referencingParagraphIds.length} 段</span>
             </div>
           </div>
 
-          <div class="fig-canvas-wrap">
-            <img
-              id="panel-hd-img"
-              class="fig-hd-img"
-              src="${escapeHtml2(fig.highResUrl)}"
-              alt="${escapeHtml2(fig.title)}"
-              style="width: ${currentZoomPercent}%"
-              title="点击在左侧网页大屏打开可滚轮缩放的高清大图"
-            />
+          <div class="fig-canvas-frame">
+            <div id="fig-resize-top" class="fig-resize-handle top" title="按住上边向上拖动扩大图区（拉过阈值自动收起顶栏）">
+              <span class="fig-resize-pill"></span>
+            </div>
+            <div id="fig-canvas-wrap" class="fig-canvas-wrap ${figZoomMode === "percent" ? "percent-mode" : ""}" style="height: ${figCanvasHeightPx}px;">
+              <img
+                id="panel-hd-img"
+                class="fig-hd-img ${figZoomMode === "fit" ? "fit-mode" : ""}"
+                src="${escapeHtml2(fig.highResUrl)}"
+                alt="${escapeHtml2(fig.title)}"
+                style="${figZoomMode === "percent" ? `width: ${currentZoomPercent}%; height: auto;` : ""}"
+                title="点击在左侧网页大屏打开可滚轮缩放的高清大图；按住 Ctrl+滚轮 可直接缩放"
+              />
+            </div>
+            <div id="fig-resize-bottom" class="fig-resize-handle bottom" title="按住下边上下拖动自由调整图区窗口高度">
+              <span class="fig-resize-pill"></span>
+            </div>
           </div>
 
           <div class="fig-caption-bar">
@@ -66849,16 +67084,40 @@ function renderFiguresPane() {
           <button type="button" id="btn-explain-current-fig" class="primary-btn btn-sm">
             ${existingMd ? `🔄 重新精讲 ${escapeHtml2(fig.label)}` : `🔬 AI 逐子图深度精讲 ${escapeHtml2(fig.label)} (Panel a/b/c...)`}
           </button>
-          <span class="badge badge-slate" title="上方原图固定不滚走，下方解读可独立上下滚动">↕ 图文同屏对照</span>
+          <span class="badge badge-slate" title="上方原图支持上下拖边框调高，下方解读独立滚动">↕ 拖上下边调高</span>
         </div>
       </div>
 
-      <div id="figure-explain-output" class="markdown-card fig-explain-scroll ${existingMd ? "" : "empty-hint"}">
+      <div id="figure-explain-output" class="markdown-card fig-explain-scroll ${existingMd ? "" : "empty-hint"}" style="max-height: max(160px, calc(100vh - ${figCanvasHeightPx + explainOffset}px));">
         ${existingMd ? renderMarkdownToHtml(existingMd) : `点击上方按钮，AI 导师将自动结合【完整图注】与【正文 ${fig.referencingParagraphIds.length} 个实验结果段落】${currentSettings.enableVision ? "及【高清原图像素】" : ""}，为你逐个子图 (a/b/c...) 拆解实验分组、坐标含义与最终结论。`}
       </div>
     </div>
   `;
   const imgEl = $2("panel-hd-img");
+  const wrapEl = $2("fig-canvas-wrap");
+  const explainEl = $2("figure-explain-output");
+  const fitBtn = $2("btn-fig-zoom-fit");
+  const readoutEl = $2("fig-zoom-readout");
+  const applyZoomUi = () => {
+    fitBtn.classList.toggle("primary", figZoomMode === "fit");
+    wrapEl.classList.toggle("percent-mode", figZoomMode === "percent");
+    imgEl.classList.toggle("fit-mode", figZoomMode === "fit");
+    if (figZoomMode === "fit") {
+      imgEl.style.width = "";
+      imgEl.style.height = "";
+      readoutEl.textContent = "适应";
+    } else {
+      imgEl.style.width = `${currentZoomPercent}%`;
+      imgEl.style.height = "auto";
+      readoutEl.textContent = `${currentZoomPercent}%`;
+    }
+  };
+  const applyHeightPx = (nextH) => {
+    figCanvasHeightPx = clampFigHeight(nextH);
+    wrapEl.style.height = `${figCanvasHeightPx}px`;
+    const curOffset = currentTopbarMode === "fullscreen" ? 170 : currentTopbarMode === "compact" ? 210 : 350;
+    explainEl.style.maxHeight = `max(160px, calc(100vh - ${figCanvasHeightPx + curOffset}px))`;
+  };
   imgEl.onerror = () => {
     if (fig.thumbUrl && imgEl.src !== fig.thumbUrl) {
       imgEl.src = fig.thumbUrl;
@@ -66875,16 +67134,75 @@ function renderFiguresPane() {
   };
   imgEl.addEventListener("click", triggerLightbox);
   $2("btn-open-page-lightbox").addEventListener("click", triggerLightbox);
-  $2("btn-zoom-cycle").addEventListener("click", () => {
-    currentZoomPercent = currentZoomPercent === 100 ? 160 : currentZoomPercent === 160 ? 240 : 100;
-    imgEl.style.width = `${currentZoomPercent}%`;
-    $2("btn-zoom-cycle").textContent = `🔎 面板缩放: ${currentZoomPercent}%`;
+  $2("btn-fig-zoom-out").addEventListener("click", () => {
+    if (figZoomMode === "fit") {
+      currentZoomPercent = 80;
+    } else {
+      currentZoomPercent = Math.max(30, currentZoomPercent - 20);
+    }
+    figZoomMode = "percent";
+    applyZoomUi();
   });
-  $2("btn-fig-height-toggle").addEventListener("click", () => {
-    figCompactMode = !figCompactMode;
-    $2("fig-sticky-top").classList.toggle("compact-fig", figCompactMode);
-    $2("btn-fig-height-toggle").textContent = figCompactMode ? "↕ 标准图区" : "↕ 紧凑图区";
+  $2("btn-fig-zoom-in").addEventListener("click", () => {
+    if (figZoomMode === "fit") {
+      currentZoomPercent = 120;
+    } else {
+      currentZoomPercent = Math.min(300, currentZoomPercent + 20);
+    }
+    figZoomMode = "percent";
+    applyZoomUi();
   });
+  fitBtn.addEventListener("click", () => {
+    figZoomMode = "fit";
+    applyZoomUi();
+  });
+  wrapEl.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 15 : -15;
+      if (figZoomMode === "fit") {
+        currentZoomPercent = delta > 0 ? 115 : 85;
+      } else {
+        currentZoomPercent = Math.max(30, Math.min(300, currentZoomPercent + delta));
+      }
+      figZoomMode = "percent";
+      applyZoomUi();
+    },
+    { passive: false }
+  );
+  const bindResizeHandle = (el, direction) => {
+    let startY = null;
+    let startH = figCanvasHeightPx;
+    let collapsedOnce = false;
+    el.addEventListener("pointerdown", (e) => {
+      startY = e.clientY;
+      startH = figCanvasHeightPx;
+      collapsedOnce = false;
+      el.classList.add("dragging");
+      el.setPointerCapture?.(e.pointerId);
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (startY === null) return;
+      const dy = e.clientY - startY;
+      const nextH = direction === "bottom" ? startH + dy : startH - dy;
+      applyHeightPx(nextH);
+      if (direction === "top" && dy < -55 && currentTopbarMode === "normal" && !collapsedOnce) {
+        collapsedOnce = true;
+        setTopbarMode("compact");
+        applyHeightPx(nextH);
+      }
+    });
+    const endResize = () => {
+      startY = null;
+      el.classList.remove("dragging");
+    };
+    el.addEventListener("pointerup", endResize);
+    el.addEventListener("pointercancel", endResize);
+  };
+  bindResizeHandle($2("fig-resize-top"), "top");
+  bindResizeHandle($2("fig-resize-bottom"), "bottom");
   $2("btn-scroll-to-fig").addEventListener("click", () => {
     sendMessageToActiveTab({ type: "SCROLL_TO_FIGURE", figureId: fig.id });
   });
@@ -68022,6 +68340,7 @@ function renderPptPane() {
   const genBtn = $2("btn-generate-ppt");
   const exportBtn = $2("btn-export-pptx");
   const scriptBtn = document.getElementById("btn-export-ppt-script");
+  const scriptWordBtn = document.getElementById("btn-export-ppt-script-word");
   const litDrawer = $2("ppt-literature-drawer");
   const litSummary = $2("ppt-literature-summary");
   const litList = $2("ppt-literature-list");
@@ -68042,6 +68361,7 @@ function renderPptPane() {
     genBtn.textContent = "✨ 一键生成完整学术 PPT";
     exportBtn.disabled = true;
     if (scriptBtn) scriptBtn.disabled = true;
+    if (scriptWordBtn) scriptWordBtn.disabled = true;
     litDrawer.classList.add("hidden");
     previewContainer.classList.add("hidden");
     return;
@@ -68049,6 +68369,7 @@ function renderPptPane() {
   genBtn.textContent = "🔄 重新生成全篇学术 PPT";
   exportBtn.disabled = false;
   if (scriptBtn) scriptBtn.disabled = false;
+  if (scriptWordBtn) scriptWordBtn.disabled = false;
   const relList = deck.relatedLiterature || [];
   if (relList.length > 0) {
     litDrawer.classList.remove("hidden");
@@ -69719,9 +70040,29 @@ async function init() {
     e.target.value = "";
   });
   $2("btn-export-ppt-script").addEventListener("click", handleExportPptScriptMd);
+  $2("btn-export-ppt-script-word").addEventListener("click", () => {
+    if (!currentPaper || !currentCache?.pptDeck?.slides?.length) {
+      showBanner("请先点击「✨ 一键生成全 Figure 汇报 PPT」，再导出 Word 讲稿。", { error: true });
+      return;
+    }
+    persistCurrentPptNotesSilently();
+    const html = buildPptScriptWordHtml(currentPaper, currentCache.pptDeck);
+    downloadWordDocument(html, currentPaper.title || "paper", "组会讲稿");
+    showBanner(`📝 已导出全部 ${currentCache.pptDeck.slides.length} 页口述讲稿 Word (.doc)，可直接用 Word/WPS 编辑！`);
+  });
   $2("btn-export-zotero-notes").addEventListener("click", () => {
     const mods = getSelectedZoteroModules();
     savePaperToZoteroAction(mods, true);
+  });
+  $2("btn-download-word").addEventListener("click", () => {
+    if (!currentPaper || !currentCache) {
+      showBanner("请先打开一篇学术论文网页后再导出 Word 研读报告。", { error: true });
+      return;
+    }
+    const mods = getSelectedZoteroModules();
+    const html = buildFullReportWordHtml(currentPaper, currentCache, currentAnnotations, mods);
+    downloadWordDocument(html, currentPaper.title || "paper", "研读报告");
+    showBanner("📝 已按所选模块导出 Word (.doc) 研读报告，可直接用 Word/WPS 编辑排版！");
   });
   $2("btn-voice-sub-live").addEventListener("click", () => switchVoiceSubMode("live"));
   $2("btn-voice-sub-socratic").addEventListener("click", () => switchVoiceSubMode("socratic"));

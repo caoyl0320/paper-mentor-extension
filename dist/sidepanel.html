@@ -309,7 +309,7 @@
             <div class="section-subtitle">🧠 学会提问与批判思考（苏格拉底式答辩训练）</div>
             <div class="action-card-desc">选择聚焦维度，AI 导师将模拟组会 PI / 审稿人提出 5~6 个尖锐追问：先用<strong>苏格拉底引导反问</strong>启发你自己思考，再可展开<strong>参考高分答辩回答</strong>或一键发给导师深挖。</div>
             <div id="socratic-focus-chips" class="chip-row mt-6"></div>
-            <div class="btn-row mt-8">
+            <div class="btn-row socratic-action-bar">
               <button type="button" id="btn-run-socratic" class="primary-btn btn-sm">✨ 生成苏格拉底提问与答辩预案</button>
             </div>
           </div>
@@ -459,7 +459,8 @@
           <div class="btn-row mt-8" style="flex-wrap:wrap;gap:6px;">
             <button type="button" id="btn-generate-ppt" class="primary-btn btn-sm">✨ 一键生成全 Figure 汇报 PPT</button>
             <button type="button" id="btn-export-pptx" class="secondary-btn btn-sm" disabled>⬇️ 导出 .pptx 文件</button>
-            <button type="button" id="btn-export-ppt-script" class="ghost-btn btn-sm" disabled title="将所有幻灯片要点与演讲备注汇成完整组会口述讲稿 .md">📄 导出全部口述讲稿 (.md)</button>
+            <button type="button" id="btn-export-ppt-script" class="ghost-btn btn-sm" disabled title="将所有幻灯片要点与演讲备注汇成完整组会口述讲稿 .md">📄 导出讲稿 (.md)</button>
+            <button type="button" id="btn-export-ppt-script-word" class="ghost-btn btn-sm" disabled title="导出 Word (.doc) 格式组会口述讲稿，支持 Word/WPS 直接编辑">📝 导出讲稿 Word (.doc)</button>
           </div>
 
           <div id="ppt-progress-wrap" class="ppt-progress-wrap hidden">
@@ -527,6 +528,7 @@
           </div>
           <div class="btn-row mt-8" style="flex-wrap:wrap;gap:6px;">
             <button type="button" id="btn-export-zotero-notes" class="primary-btn btn-sm">📚 导出到 Zotero（附所选子笔记）</button>
+            <button type="button" id="btn-download-word" class="secondary-btn btn-sm" title="按上方勾选模块导出 Word (.doc) 研读报告，支持 Word/WPS 直接编辑">📝 下载 Word (.doc)</button>
             <button type="button" id="btn-download-md" class="secondary-btn btn-sm">💾 下载 Markdown (.md)</button>
             <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文</button>
             <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的 AI 分析缓存（个人划线备注完整保留）">🗑️ 清空缓存</button>
