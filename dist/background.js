@@ -903,6 +903,177 @@
     return metrics;
   }
 
+  // src/lib/zoteroConnector.ts
+  var ZOTERO_CONNECTOR_BASE = "http://127.0.0.1:23119/connector";
+  var ZOTERO_API_HEADERS = {
+    "Content-Type": "application/json",
+    "X-Zotero-Connector-API-Version": "3"
+  };
+  function parseCreatorName(rawName) {
+    const name = rawName.trim();
+    if (name.includes(",")) {
+      const [last, ...rest] = name.split(",");
+      return {
+        creatorType: "author",
+        lastName: last.trim(),
+        firstName: rest.join(",").trim()
+      };
+    }
+    const parts = name.split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) {
+      return { creatorType: "author", firstName: "", lastName: name };
+    }
+    return {
+      creatorType: "author",
+      lastName: parts[parts.length - 1],
+      firstName: parts.slice(0, -1).join(" ")
+    };
+  }
+  function buildZoteroSaveItemsPayload(paper, opts) {
+    const yearMatch = String(paper.publishedDate || "").match(/\b(19|20)\d{2}\b/);
+    const dateStr = paper.publishedDate || (yearMatch ? yearMatch[0] : "");
+    const attachments = [];
+    if (opts.oaPdfUrl && /^https?:\/\//i.test(opts.oaPdfUrl)) {
+      attachments.push({
+        title: "Full Text PDF",
+        url: opts.oaPdfUrl.trim(),
+        mimeType: "application/pdf"
+      });
+    }
+    const tags = [{ tag: "PaperMentor" }];
+    if (paper.journal) {
+      tags.push({ tag: paper.journal.trim() });
+    }
+    const item = {
+      itemType: "journalArticle",
+      title: (paper.title || "Untitled Paper").trim(),
+      creators: (paper.authors || []).filter((a) => a.trim()).map(parseCreatorName),
+      publicationTitle: (paper.journal || "").trim(),
+      date: dateStr,
+      DOI: (paper.doi || "").trim(),
+      url: (paper.url || "").trim(),
+      abstractNote: (paper.abstractText || "").replace(/\s+/g, " ").trim().slice(0, 4e3),
+      attachments,
+      notes: opts.notes || [],
+      tags
+    };
+    return {
+      sessionID: opts.sessionID,
+      uri: paper.url || (paper.doi ? `https://doi.org/${paper.doi}` : "https://papermentor.app"),
+      items: [item]
+    };
+  }
+  async function fetchWithTimeout(url, init, timeoutMs) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function pingZoteroDesktop(timeoutMs = 900) {
+    try {
+      const resp = await fetchWithTimeout(`${ZOTERO_CONNECTOR_BASE}/ping`, { method: "GET" }, timeoutMs);
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+  async function getZoteroSelectedCollection(timeoutMs = 1500) {
+    try {
+      const resp = await fetchWithTimeout(
+        `${ZOTERO_CONNECTOR_BASE}/getSelectedCollection`,
+        {
+          method: "POST",
+          headers: ZOTERO_API_HEADERS,
+          body: JSON.stringify({})
+        },
+        timeoutMs
+      );
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      const targets = Array.isArray(data?.targets) ? data.targets.filter((t) => t?.id && t?.name).map((t) => ({
+        id: String(t.id),
+        name: String(t.name),
+        level: Number(t.level || 0)
+      })) : [];
+      return {
+        name: String(data?.name || data?.libraryName || "我的文库"),
+        libraryName: data?.libraryName ? String(data.libraryName) : void 0,
+        targets
+      };
+    } catch {
+      return null;
+    }
+  }
+  async function savePaperToZoteroDesktop(paper, opts) {
+    const alive = await pingZoteroDesktop(900);
+    if (!alive) {
+      return {
+        ok: false,
+        noteCount: 0,
+        error: "ZOTERO_NOT_RUNNING"
+      };
+    }
+    const col = await getZoteroSelectedCollection(1500);
+    const sessionID = `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const payload = buildZoteroSaveItemsPayload(paper, {
+      sessionID,
+      oaPdfUrl: opts.oaPdfUrl,
+      notes: opts.notes
+    });
+    try {
+      const resp = await fetchWithTimeout(
+        `${ZOTERO_CONNECTOR_BASE}/saveItems`,
+        {
+          method: "POST",
+          headers: ZOTERO_API_HEADERS,
+          body: JSON.stringify(payload)
+        },
+        8e3
+      );
+      if (!resp.ok && resp.status !== 201) {
+        const errText = await resp.text().catch(() => "");
+        return {
+          ok: false,
+          noteCount: 0,
+          error: `Zotero 返回异常 (${resp.status}): ${errText.slice(0, 160)}`
+        };
+      }
+      return {
+        ok: true,
+        sessionID,
+        collectionName: col?.name || "我的文库",
+        libraryName: col?.libraryName,
+        targets: col?.targets || [],
+        noteCount: (opts.notes || []).length
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        noteCount: 0,
+        error: err?.message || String(err)
+      };
+    }
+  }
+  async function updateZoteroSessionTarget(sessionID, target) {
+    try {
+      const resp = await fetchWithTimeout(
+        `${ZOTERO_CONNECTOR_BASE}/updateSession`,
+        {
+          method: "POST",
+          headers: ZOTERO_API_HEADERS,
+          body: JSON.stringify({ sessionID, target })
+        },
+        2500
+      );
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
   // src/background/index.ts
   chrome.runtime.onInstalled.addListener(() => {
     if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -1004,6 +1175,17 @@
       if (message.title) q.set("title", String(message.title));
       chrome.tabs.create({ url: chrome.runtime.getURL(`pdf-viewer.html?${q.toString()}`), active: true });
       sendResponse({ ok: true });
+      return true;
+    }
+    if (message?.type === "ZOTERO_SAVE_PAPER" && message.paper) {
+      savePaperToZoteroDesktop(message.paper, {
+        oaPdfUrl: message.oaPdfUrl ? String(message.oaPdfUrl) : void 0,
+        notes: Array.isArray(message.notes) ? message.notes : []
+      }).then((result) => sendResponse(result)).catch((err) => sendResponse({ ok: false, noteCount: 0, error: String(err) }));
+      return true;
+    }
+    if (message?.type === "ZOTERO_UPDATE_COLLECTION" && message.sessionID && message.target) {
+      updateZoteroSessionTarget(String(message.sessionID), String(message.target)).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
       return true;
     }
     return false;

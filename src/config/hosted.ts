@@ -39,16 +39,16 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   { id: 'lifetime', name: '终身买断', price: '¥298', desc: '早鸟限量 · 永久解锁全版本更新' },
 ];
 
-export const EXTENSION_VERSION = '0.6.0';
+export const EXTENSION_VERSION = '0.7.0';
 
 /**
  * Centralized external links for membership renewal, user feedback, and public download page.
  * Replace these URLs with your own payment link (爱发电/微信小店/Stripe) or questionnaire when ready.
  */
 export const SUPPORT_LINKS = {
-  renewalUrl: 'https://github.com/caoyl0320/paper-mentor-extension/releases/tag/v0.6.0',
+  renewalUrl: 'https://github.com/caoyl0320/paper-mentor-extension/releases/tag/v0.7.0',
   feedbackUrl: 'https://github.com/caoyl0320/paper-mentor-extension/issues/new',
-  downloadPageUrl: 'https://github.com/caoyl0320/paper-mentor-extension/releases/tag/v0.6.0',
+  downloadPageUrl: 'https://github.com/caoyl0320/paper-mentor-extension/releases/tag/v0.7.0',
   contactText: 'PaperMentor 反馈与授权支持：https://github.com/caoyl0320/paper-mentor-extension/issues',
 };
 

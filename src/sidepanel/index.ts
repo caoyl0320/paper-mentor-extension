@@ -16,7 +16,9 @@ import {
   PptThemeId,
   ProviderId,
   ReadingContext,
+  SocraticFocusArea,
   VoiceChatTurn,
+  ZoteroNoteModuleKey,
 } from '../types/paper';
 import {
   clearAllAiCaches,
@@ -102,9 +104,20 @@ import {
 } from '../lib/methods';
 import {
   buildBibtexCitation,
+  buildEnwCitation,
   buildRisCitation,
   downloadCitationFile,
 } from '../lib/citationExport';
+import {
+  buildZoteroChildNotesHtml,
+  ZoteroSaveResult,
+  ZoteroTargetCollection,
+} from '../lib/zoteroConnector';
+import {
+  buildSocraticQaMessages,
+  parseSocraticQaResponse,
+  SOCRATIC_FOCUS_OPTIONS,
+} from '../lib/socratic';
 
 let currentTabId: number | null = null;
 let currentPaper: ExtractedPaper | null = null;
@@ -120,6 +133,11 @@ let currentPageTransActive = false;
 
 type TopbarMode = 'normal' | 'compact' | 'fullscreen';
 let currentTopbarMode: TopbarMode = 'normal';
+let currentVoiceSubMode: 'live' | 'socratic' = 'live';
+let selectedSocraticFocus: SocraticFocusArea = 'all';
+let figCompactMode = false;
+let lastZoteroSessionId: string | null = null;
+let zoteroToastHideTimer: number | null = null;
 const hiddenParaTransIds = new Set<string>();
 const hiddenFigTransIds = new Set<string>();
 const translatingParaIds = new Set<string>();
@@ -206,8 +224,8 @@ function setGeneratingState(running: boolean, statusMsg?: string) {
     'btn-run-overview',
     'btn-batch-paragraphs',
     'btn-batch-figures',
-    'btn-run-lab-meeting',
-    'btn-send-chat',
+    'btn-run-socratic',
+    'btn-export-zotero-notes',
     'btn-voice-send',
   ];
   for (const id of actionButtons) {
@@ -1115,61 +1133,65 @@ function renderFiguresPane() {
   const showFigTrans = hasMatchingFigTrans && !hiddenFigTransIds.has(fig.id);
 
   container.innerHTML = `
-    <div class="fig-viewer-card">
-      <div class="fig-viewer-header">
-        <div class="fig-title-text">${escapeHtml(fig.title)}</div>
-        <div class="fig-viewer-tools">
-          <button type="button" class="mini-btn primary" id="btn-open-page-lightbox" title="在左侧宽屏网页弹出可无级滚轮缩放的高清原图，左右同屏对照读">🔍 左侧网页大屏高清缩放看图</button>
-          <button type="button" class="mini-btn" id="btn-zoom-cycle">🔎 面板缩放: ${currentZoomPercent}%</button>
-          <button type="button" class="mini-btn" id="btn-scroll-to-fig">📍 定位网页</button>
-          <span class="badge badge-teal">已关联正文 ${fig.referencingParagraphIds.length} 段</span>
+    <div class="fig-split-layout">
+      <div id="fig-sticky-top" class="fig-sticky-top ${figCompactMode ? 'compact-fig' : ''}">
+        <div class="fig-viewer-card">
+          <div class="fig-viewer-header">
+            <div class="fig-title-text">${escapeHtml(fig.title)}</div>
+            <div class="fig-viewer-tools">
+              <button type="button" class="mini-btn primary" id="btn-open-page-lightbox" title="在左侧宽屏网页弹出可无级滚轮缩放的高清原图，左右同屏对照读">🔍 左侧网页大屏高清缩放看图</button>
+              <button type="button" class="mini-btn" id="btn-zoom-cycle">🔎 面板缩放: ${currentZoomPercent}%</button>
+              <button type="button" class="mini-btn" id="btn-fig-height-toggle" title="切换上方固定图区高度（紧凑/标准）">${figCompactMode ? '↕ 标准图区' : '↕ 紧凑图区'}</button>
+              <button type="button" class="mini-btn" id="btn-scroll-to-fig">📍 定位网页</button>
+              <span class="badge badge-teal">已关联正文 ${fig.referencingParagraphIds.length} 段</span>
+            </div>
+          </div>
+
+          <div class="fig-canvas-wrap">
+            <img
+              id="panel-hd-img"
+              class="fig-hd-img"
+              src="${escapeHtml(fig.highResUrl)}"
+              alt="${escapeHtml(fig.title)}"
+              style="width: ${currentZoomPercent}%"
+              title="点击在左侧网页大屏打开可滚轮缩放的高清大图"
+            />
+          </div>
+
+          <div class="fig-caption-bar">
+            <details id="fig-caption-details" class="fig-caption-details" ${showFigTrans ? 'open' : ''}>
+              <summary>📄 查看完整英文原图注 (${fig.caption.length} 字符，含所有子图说明)</summary>
+              <div class="fig-caption-body">${escapeHtml(fig.caption)}</div>
+              ${
+                showFigTrans
+                  ? `<div class="fig-caption-trans-box">
+                      ${cachedFigTrans!.titleText ? `<div class="fig-caption-trans-title">🌐 ${escapeHtml(cachedFigTrans!.titleText)}</div>` : ''}
+                      <div><span class="para-trans-label">🌐 ${escapeHtml(getLanguageLabel(targetLang))}</span>${escapeHtml(cachedFigTrans!.captionText)}</div>
+                    </div>`
+                  : ''
+              }
+            </details>
+            <button type="button" class="mini-btn" id="btn-translate-fig-caption" title="按顶部目标语种翻译图题与完整图注（自动缓存）">${showFigTrans ? '🙈 隐藏译文' : '🌐 翻译图注'}</button>
+          </div>
+        </div>
+
+        <div class="fig-explain-action-row">
+          <button type="button" id="btn-explain-current-fig" class="primary-btn btn-sm">
+            ${existingMd ? `🔄 重新精讲 ${escapeHtml(fig.label)}` : `🔬 AI 逐子图深度精讲 ${escapeHtml(fig.label)} (Panel a/b/c...)`}
+          </button>
+          <span class="badge badge-slate" title="上方原图固定不滚走，下方解读可独立上下滚动">↕ 图文同屏对照</span>
         </div>
       </div>
 
-      <div class="fig-canvas-wrap">
-        <img
-          id="panel-hd-img"
-          class="fig-hd-img"
-          src="${escapeHtml(fig.highResUrl)}"
-          alt="${escapeHtml(fig.title)}"
-          style="width: ${currentZoomPercent}%"
-          title="点击在左侧网页大屏打开可滚轮缩放的高清大图"
-        />
+      <div id="figure-explain-output" class="markdown-card fig-explain-scroll ${existingMd ? '' : 'empty-hint'}">
+        ${
+          existingMd
+            ? renderMarkdownToHtml(existingMd)
+            : `点击上方按钮，AI 导师将自动结合【完整图注】与【正文 ${fig.referencingParagraphIds.length} 个实验结果段落】${
+                currentSettings.enableVision ? '及【高清原图像素】' : ''
+              }，为你逐个子图 (a/b/c...) 拆解实验分组、坐标含义与最终结论。`
+        }
       </div>
-
-      <div class="fig-caption-bar">
-        <details id="fig-caption-details" class="fig-caption-details" ${showFigTrans ? 'open' : ''}>
-          <summary>📄 查看完整英文原图注 (${fig.caption.length} 字符，含所有子图说明)</summary>
-          <div class="fig-caption-body">${escapeHtml(fig.caption)}</div>
-          ${
-            showFigTrans
-              ? `<div class="fig-caption-trans-box">
-                  ${cachedFigTrans!.titleText ? `<div class="fig-caption-trans-title">🌐 ${escapeHtml(cachedFigTrans!.titleText)}</div>` : ''}
-                  <div><span class="para-trans-label">🌐 ${escapeHtml(getLanguageLabel(targetLang))}</span>${escapeHtml(cachedFigTrans!.captionText)}</div>
-                </div>`
-              : ''
-          }
-        </details>
-        <button type="button" class="mini-btn" id="btn-translate-fig-caption" title="按顶部目标语种翻译图题与完整图注（自动缓存）">${showFigTrans ? '🙈 隐藏译文' : '🌐 翻译图注'}</button>
-      </div>
-    </div>
-
-    <div class="action-card">
-      <div class="btn-row">
-        <button type="button" id="btn-explain-current-fig" class="primary-btn">
-          ${existingMd ? `🔄 重新精讲 ${escapeHtml(fig.label)}` : `🔬 AI 逐子图深度精讲 ${escapeHtml(fig.label)} (Panel a/b/c...)`}
-        </button>
-      </div>
-    </div>
-
-    <div id="figure-explain-output" class="markdown-card ${existingMd ? '' : 'empty-hint'}">
-      ${
-        existingMd
-          ? renderMarkdownToHtml(existingMd)
-          : `点击上方按钮，AI 导师将自动结合【完整图注】与【正文 ${fig.referencingParagraphIds.length} 个实验结果段落】${
-              currentSettings.enableVision ? '及【高清原图像素】' : ''
-            }，为你逐个子图 (a/b/c...) 拆解实验分组、坐标含义与最终结论。`
-      }
     </div>
   `;
 
@@ -1198,6 +1220,12 @@ function renderFiguresPane() {
       currentZoomPercent === 100 ? 160 : currentZoomPercent === 160 ? 240 : 100;
     imgEl.style.width = `${currentZoomPercent}%`;
     $('btn-zoom-cycle').textContent = `🔎 面板缩放: ${currentZoomPercent}%`;
+  });
+
+  $('btn-fig-height-toggle').addEventListener('click', () => {
+    figCompactMode = !figCompactMode;
+    $('fig-sticky-top').classList.toggle('compact-fig', figCompactMode);
+    $('btn-fig-height-toggle').textContent = figCompactMode ? '↕ 标准图区' : '↕ 紧凑图区';
   });
 
   $('btn-scroll-to-fig').addEventListener('click', () => {
@@ -2594,6 +2622,7 @@ function persistCurrentPptNotesSilently() {
 function renderPptPane() {
   const genBtn = $('btn-generate-ppt') as HTMLButtonElement;
   const exportBtn = $('btn-export-pptx') as HTMLButtonElement;
+  const scriptBtn = document.getElementById('btn-export-ppt-script') as HTMLButtonElement | null;
   const litDrawer = $('ppt-literature-drawer') as HTMLDetailsElement;
   const litSummary = $('ppt-literature-summary');
   const litList = $('ppt-literature-list');
@@ -2615,6 +2644,7 @@ function renderPptPane() {
   if (!deck || !deck.slides || deck.slides.length === 0) {
     genBtn.textContent = '✨ 一键生成完整学术 PPT';
     exportBtn.disabled = true;
+    if (scriptBtn) scriptBtn.disabled = true;
     litDrawer.classList.add('hidden');
     previewContainer.classList.add('hidden');
     return;
@@ -2622,6 +2652,7 @@ function renderPptPane() {
 
   genBtn.textContent = '🔄 重新生成全篇学术 PPT';
   exportBtn.disabled = false;
+  if (scriptBtn) scriptBtn.disabled = false;
 
   // Related background literature drawer
   const relList = deck.relatedLiterature || [];
@@ -2904,21 +2935,268 @@ async function handleSaveCurrentPptSlideEdits() {
   showBanner(`✅ 第 ${idx + 1} 页内容与演讲备注已保存，将自动写入导出的 .pptx！`);
 }
 
-/* ==================== TAB 8: LAB MEETING, CHAT & EXPORT ==================== */
+/* ==================== TAB 8: DEDUPLICATED EXPORT, ZOTERO & SOCRATIC ==================== */
 function renderExportAndLabPane() {
   if (!currentCache) return;
-  const labOut = $('lab-meeting-output');
-  const labBtn = $('btn-run-lab-meeting');
-  if (currentCache.labMeetingMarkdown) {
-    labOut.classList.remove('hidden');
-    labOut.innerHTML = renderMarkdownToHtml(currentCache.labMeetingMarkdown);
-    labBtn.textContent = '🔄 重新生成组会 PPT 提纲与讲稿';
-  } else {
-    labOut.classList.add('hidden');
-    labBtn.textContent = '🎤 生成组会汇报提纲与讲稿';
+  const labOut = document.getElementById('lab-meeting-output');
+  const labBtn = document.getElementById('btn-run-lab-meeting');
+  if (labOut && labBtn) {
+    if (currentCache.labMeetingMarkdown) {
+      labOut.classList.remove('hidden');
+      labOut.innerHTML = renderMarkdownToHtml(currentCache.labMeetingMarkdown);
+      labBtn.textContent = '🔄 重新生成组会 PPT 提纲与讲稿';
+    } else {
+      labOut.classList.add('hidden');
+      labBtn.textContent = '🎤 生成组会汇报提纲与讲稿';
+    }
   }
 
   renderChatMessages();
+  renderSocraticPane();
+}
+
+function handleExportPptScriptMd() {
+  if (!currentPaper || !currentCache?.pptDeck?.slides?.length) {
+    showBanner('请先点击「✨ 一键生成全 Figure 汇报 PPT」，再导出全部口述讲稿。', { error: true });
+    return;
+  }
+  persistCurrentPptNotesSilently();
+  const deck = currentCache.pptDeck;
+  const lines: string[] = [
+    `# ${currentPaper.title} — 组会汇报全套口述讲稿`,
+    '',
+    `- **期刊**：${currentPaper.journal || currentPaper.publisher}`,
+    currentPaper.doi ? `- **DOI**：${currentPaper.doi}` : '',
+    `- **页数**：共 ${deck.slides.length} 页`,
+    '',
+    '---',
+    '',
+  ].filter(Boolean);
+
+  for (const s of deck.slides) {
+    lines.push(`## 第 ${s.slideIndex} 页 · [${s.sectionTag}] ${s.actionTitle}`);
+    if (s.subtitle) lines.push(`*${s.subtitle}*`);
+    if (s.bullets?.length) {
+      lines.push('');
+      for (const b of s.bullets) lines.push(`- ${b}`);
+    }
+    if (s.speakerNotes) {
+      lines.push('', `> 🎙️ **演讲思路与口述话术**：\n> ${s.speakerNotes.replace(/\n/g, '\n> ')}`);
+    }
+    lines.push('', '---', '');
+  }
+
+  const md = lines.join('\n');
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${(currentPaper.title || 'paper').replace(/[^a-zA-Z0-9\u4e00-\u9fa5\-_]+/g, '_').slice(0, 42)}_讲稿.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1200);
+  showBanner(`📄 已导出全部 ${deck.slides.length} 页演讲口述讲稿 (.md)！`);
+}
+
+function getSelectedZoteroModules(): ZoteroNoteModuleKey[] {
+  const checked: ZoteroNoteModuleKey[] = [];
+  document.querySelectorAll('#export-module-checks input[data-zotero-mod]').forEach((el) => {
+    const inp = el as HTMLInputElement;
+    if (inp.checked) {
+      const key = inp.getAttribute('data-zotero-mod') as ZoteroNoteModuleKey | null;
+      if (key) checked.push(key);
+    }
+  });
+  return checked;
+}
+
+function showZoteroToast(text: string, sessionID?: string, targets?: ZoteroTargetCollection[]) {
+  const bar = document.getElementById('zotero-toast-bar');
+  const textEl = document.getElementById('zotero-toast-text');
+  const sel = document.getElementById('sel-zotero-target') as HTMLSelectElement | null;
+  if (!bar || !textEl || !sel) return;
+
+  textEl.textContent = text;
+  if (sessionID && Array.isArray(targets) && targets.length > 0) {
+    lastZoteroSessionId = sessionID;
+    sel.innerHTML = targets
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.id)}">${'　'.repeat(Math.min(3, t.level))}${escapeHtml(t.name)}</option>`
+      )
+      .join('');
+    sel.classList.remove('hidden');
+  } else {
+    lastZoteroSessionId = null;
+    sel.classList.add('hidden');
+  }
+  bar.classList.remove('hidden');
+  if (zoteroToastHideTimer !== null) window.clearTimeout(zoteroToastHideTimer);
+  zoteroToastHideTimer = window.setTimeout(() => {
+    bar.classList.add('hidden');
+  }, 8500);
+}
+
+async function savePaperToZoteroAction(modules: ZoteroNoteModuleKey[], fallbackToBib = true) {
+  if (!currentPaper) {
+    showBanner('请先打开一篇学术论文网页后再保存到 Zotero。', { error: true });
+    return;
+  }
+
+  const notes = currentCache
+    ? buildZoteroChildNotesHtml(currentPaper, currentCache, currentAnnotations, modules)
+    : [];
+  const oaPdfUrl = currentMetrics?.oaPdfUrl || undefined;
+
+  showBanner('📚 正在连接本地 Zotero 桌面客户端...');
+  try {
+    const resp = (await chrome.runtime.sendMessage({
+      type: 'ZOTERO_SAVE_PAPER',
+      paper: currentPaper,
+      oaPdfUrl,
+      notes,
+    })) as ZoteroSaveResult | undefined;
+
+    if (resp?.ok) {
+      const colName = resp.collectionName || '我的文库';
+      const noteHint = resp.noteCount > 0 ? `（附 ${resp.noteCount} 条子笔记）` : '';
+      showBanner(`✅ 已直接存入 Zotero 目录「${colName}」${noteHint}！`);
+      showZoteroToast(`✅ 已存入 Zotero「${colName}」${noteHint}`, resp.sessionID, resp.targets);
+      return;
+    }
+
+    if (resp?.error === 'ZOTERO_NOT_RUNNING' && fallbackToBib) {
+      downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
+      showBanner('⚠️ 未检测到运行中的 Zotero 桌面端（端口 23119），已自动兜底导出 .bib 引文文件。');
+      return;
+    }
+
+    showBanner(`❌ Zotero 写入失败：${resp?.error || '未知错误'}${fallbackToBib ? '，已改为下载 .bib' : ''}`, { error: true });
+    if (fallbackToBib) {
+      downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
+    }
+  } catch (err) {
+    if (fallbackToBib) {
+      downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
+    }
+    showBanner(`⚠️ 无法连接本地 Zotero，已自动导出 .bib（${(err as Error).message || err}）`);
+  }
+}
+
+function switchVoiceSubMode(mode: 'live' | 'socratic') {
+  currentVoiceSubMode = mode;
+  document.getElementById('btn-voice-sub-live')?.classList.toggle('active', mode === 'live');
+  document.getElementById('btn-voice-sub-socratic')?.classList.toggle('active', mode === 'socratic');
+  document.getElementById('voice-sub-live-pane')?.classList.toggle('hidden', mode !== 'live');
+  document.getElementById('voice-sub-socratic-pane')?.classList.toggle('hidden', mode !== 'socratic');
+  if (mode === 'socratic') {
+    renderSocraticPane();
+  }
+}
+
+function renderSocraticPane() {
+  const chipsEl = document.getElementById('socratic-focus-chips');
+  const listEl = document.getElementById('socratic-qa-list');
+  if (!chipsEl || !listEl) return;
+
+  chipsEl.innerHTML = SOCRATIC_FOCUS_OPTIONS.map(
+    (opt) =>
+      `<button type="button" class="chip ${selectedSocraticFocus === opt.id ? 'active' : ''}" data-soc-focus="${opt.id}" title="${escapeHtml(opt.desc)}">${escapeHtml(opt.label)}</button>`
+  ).join('');
+
+  chipsEl.querySelectorAll('[data-soc-focus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedSocraticFocus = (btn.getAttribute('data-soc-focus') as SocraticFocusArea) || 'all';
+      renderSocraticPane();
+    });
+  });
+
+  const cached = currentCache?.socraticQaByFocus?.[selectedSocraticFocus];
+  const items = cached?.items || [];
+  if (items.length === 0) {
+    const label = SOCRATIC_FOCUS_OPTIONS.find((o) => o.id === selectedSocraticFocus)?.label || '';
+    listEl.innerHTML = `<div class="empty-hint">当前维度「${escapeHtml(label)}」尚未生成。<br/>点击上方 <strong>「✨ 生成苏格拉底提问与答辩预案」</strong>，AI 导师将模拟组会 PI / 审稿人给出 5~6 个尖锐追问、引导提示与参考高分回答。</div>`;
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map(
+      (it, idx) => `
+      <div class="socratic-card">
+        <div class="socratic-card-head">
+          <span class="badge badge-teal">Q${idx + 1}</span>
+          <span class="badge badge-amber">${escapeHtml(it.tag)}</span>
+          ${it.relatedRef ? `<span class="badge badge-slate">📍 ${escapeHtml(it.relatedRef)}</span>` : ''}
+        </div>
+        <div class="socratic-q-text">${escapeHtml(it.question)}</div>
+        ${it.socraticHint ? `<div class="socratic-hint-box"><strong>💡 苏格拉底引导思考：</strong>${escapeHtml(it.socraticHint)}</div>` : ''}
+        <details class="socratic-answer-details">
+          <summary>👁️ 展开参考高分答辩回答</summary>
+          <div class="socratic-answer-body">${escapeHtml(it.suggestedAnswer)}</div>
+        </details>
+        <div class="socratic-card-actions">
+          <button type="button" class="mini-btn" data-soc-ask-live="${idx}">💬 发给「实时问导师」继续深挖</button>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  listEl.querySelectorAll('[data-soc-ask-live]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-soc-ask-live'));
+      const item = items[idx];
+      if (!item) return;
+      switchVoiceSubMode('live');
+      handleAskMentorPrompt(`请用苏格拉底追问带我深挖这个问题：${item.question}`);
+    });
+  });
+}
+
+async function runSocraticGenerator() {
+  if (!currentPaper || !currentCache) return;
+  if (!ensureApiKeyOrOpenSettings()) return;
+  if (isGenerating) return;
+
+  const focus = selectedSocraticFocus;
+  const focusLabel = SOCRATIC_FOCUS_OPTIONS.find((o) => o.id === focus)?.label || focus;
+  const listEl = document.getElementById('socratic-qa-list');
+  if (listEl) {
+    listEl.innerHTML = `<div class="empty-hint">🧠 正在围绕「${escapeHtml(focusLabel)}」推演 5~6 个尖锐追问、苏格拉底引导反问与高分答辩参考...</div>`;
+  }
+
+  activeAbortController = new AbortController();
+  setGeneratingState(true, `正在生成「${focusLabel}」苏格拉底提问与答辩预案...`);
+  try {
+    const raw = await streamLlmCompletion({
+      settings: currentSettings,
+      paperKey: currentPaper.cacheKey,
+      temperature: 0.35,
+      jsonMode: true,
+      signal: activeAbortController.signal,
+      messages: buildSocraticQaMessages(currentPaper, currentCache, focus),
+    });
+    const parsed = parseSocraticQaResponse(raw);
+    if (parsed.length === 0) {
+      throw new Error('模型未返回有效的提问 JSON，请点击重试。');
+    }
+    if (!currentCache.socraticQaByFocus) currentCache.socraticQaByFocus = {};
+    currentCache.socraticQaByFocus[focus] = {
+      focus,
+      items: parsed,
+      generatedAt: Date.now(),
+    };
+    await savePaperCache(currentCache);
+    renderSocraticPane();
+    showBanner(`✅ 已生成 ${parsed.length} 个「${focusLabel}」苏格拉底追问与参考回答！`);
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      showBanner('⏹ 已停止生成。');
+    } else {
+      showBanner(`❌ 生成失败：${(err as Error).message || err}`, { error: true });
+    }
+    renderSocraticPane();
+  } finally {
+    setGeneratingState(false);
+  }
 }
 
 async function runLabMeetingGenerator() {
@@ -2926,7 +3204,8 @@ async function runLabMeetingGenerator() {
   if (!ensureApiKeyOrOpenSettings()) return;
   if (isGenerating) return;
 
-  const labOut = $('lab-meeting-output');
+  const labOut = document.getElementById('lab-meeting-output');
+  if (!labOut) return;
   labOut.classList.remove('hidden');
   labOut.innerHTML = '<p class="md-p">🎤 正在规划 8~10 页组会 PPT 逻辑、每页配图建议、口述台词及导师防追问锦囊...</p>';
 
@@ -2959,7 +3238,8 @@ async function runLabMeetingGenerator() {
 }
 
 function renderChatMessages() {
-  const box = $('chat-messages');
+  const box = document.getElementById('chat-messages');
+  if (!box) return;
   const history = currentCache?.chatHistory || [];
   if (history.length === 0) {
     box.innerHTML =
@@ -4129,22 +4409,18 @@ async function init() {
     });
   });
 
-  // v0.5 EndNote (.ris) & Zotero (.bib) one-click citation export
+  // v0.7 EndNote native (.enw) auto-open & Zotero desktop connector direct-save
   $('btn-export-endnote').addEventListener('click', () => {
     if (!currentPaper) {
       showBanner('请先打开一篇学术论文网页后再导出 EndNote 引文。', { error: true });
       return;
     }
-    downloadCitationFile(buildRisCitation(currentPaper), currentPaper.title || 'paper', 'ris');
-    showBanner('📥 已导出 EndNote/Zotero 通用 .ris 引文文件，双击即可导入文献库！');
+    const enw = buildEnwCitation(currentPaper, currentMetrics?.oaPdfUrl || undefined);
+    downloadCitationFile(enw, currentPaper.title || 'paper', 'enw');
+    showBanner('📥 已导出 EndNote 原生 .enw 文件！首次在 Chrome 下载栏勾选「始终打开此类文件」后，以后点击即可自动导入 EndNote。');
   });
   $('btn-export-zotero').addEventListener('click', () => {
-    if (!currentPaper) {
-      showBanner('请先打开一篇学术论文网页后再导出 Zotero 引文。', { error: true });
-      return;
-    }
-    downloadCitationFile(buildBibtexCitation(currentPaper), currentPaper.title || 'paper', 'bib');
-    showBanner('📥 已导出 Zotero/Overleaf 通用 .bib 引文文件！');
+    savePaperToZoteroAction(['overview'], true);
   });
 
   // v0.5 Methods Breakdown controls
@@ -4475,13 +4751,29 @@ async function init() {
     (e.target as HTMLInputElement).value = '';
   });
 
-  // Tab 10: Lab Meeting & Export
-  $('btn-run-lab-meeting').addEventListener('click', runLabMeetingGenerator);
-  $('btn-send-chat').addEventListener('click', handleSendChat);
-  $('chat-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSendChat();
+  // v0.7 Tab 10: Deduplicated Export, PPT Script & Zotero Multi-Module Child Notes
+  $('btn-export-ppt-script').addEventListener('click', handleExportPptScriptMd);
+  $('btn-export-zotero-notes').addEventListener('click', () => {
+    const mods = getSelectedZoteroModules();
+    savePaperToZoteroAction(mods, true);
+  });
+  $('btn-voice-sub-live').addEventListener('click', () => switchVoiceSubMode('live'));
+  $('btn-voice-sub-socratic').addEventListener('click', () => switchVoiceSubMode('socratic'));
+  $('btn-run-socratic').addEventListener('click', runSocraticGenerator);
+  $('btn-close-zotero-toast').addEventListener('click', () => {
+    $('zotero-toast-bar').classList.add('hidden');
+  });
+  $('sel-zotero-target').addEventListener('change', async (e) => {
+    const target = (e.target as HTMLSelectElement).value;
+    const label = (e.target as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() || target;
+    if (!lastZoteroSessionId || !target) return;
+    const resp = (await chrome.runtime.sendMessage({
+      type: 'ZOTERO_UPDATE_COLLECTION',
+      sessionID: lastZoteroSessionId,
+      target,
+    })) as { ok?: boolean } | undefined;
+    if (resp?.ok) {
+      $('zotero-toast-text').textContent = `✅ 已移动到 Zotero 目录「${label}」`;
     }
   });
   $('btn-download-md').addEventListener('click', downloadMarkdownNote);

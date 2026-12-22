@@ -275,5 +275,24 @@ export function exportFullPaperMarkdown(
     }
   }
 
+  if (cache.socraticQaByFocus) {
+    const focusEntries = Object.entries(cache.socraticQaByFocus).filter(
+      ([, entry]) => entry?.items?.length
+    );
+    if (focusEntries.length > 0) {
+      parts.push(`---\n\n# 九、苏格拉底提问与批判思考（组会答辩预案）\n`);
+      for (const [focus, entry] of focusEntries) {
+        if (!entry?.items?.length) continue;
+        parts.push(`## 维度：${focus}\n`);
+        entry.items.forEach((it, idx) => {
+          parts.push(`### Q${idx + 1} [${it.tag}] ${it.question}${it.relatedRef ? `（关联：${it.relatedRef}）` : ''}`);
+          if (it.socraticHint) parts.push(`- **💡 苏格拉底引导思考**：${it.socraticHint}`);
+          if (it.suggestedAnswer) parts.push(`- **🎯 参考答辩回答**：${it.suggestedAnswer}`);
+          parts.push('');
+        });
+      }
+    }
+  }
+
   return parts.join('\n');
 }

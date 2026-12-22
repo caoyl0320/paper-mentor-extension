@@ -1,6 +1,7 @@
 import { translateBatchTexts, translateSingleText } from '../lib/translate';
 import { fetchJournalMetricsAndOa } from '../lib/metrics';
 import { loadSettings } from '../lib/storage';
+import { savePaperToZoteroDesktop, updateZoteroSessionTarget } from '../lib/zoteroConnector';
 
 // Background service worker: manages Chrome Side Panel behavior and message relay between content script & side panel
 
@@ -124,6 +125,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.title) q.set('title', String(message.title));
     chrome.tabs.create({ url: chrome.runtime.getURL(`pdf-viewer.html?${q.toString()}`), active: true });
     sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message?.type === 'ZOTERO_SAVE_PAPER' && message.paper) {
+    savePaperToZoteroDesktop(message.paper, {
+      oaPdfUrl: message.oaPdfUrl ? String(message.oaPdfUrl) : undefined,
+      notes: Array.isArray(message.notes) ? message.notes : [],
+    })
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ ok: false, noteCount: 0, error: String(err) }));
+    return true;
+  }
+
+  if (message?.type === 'ZOTERO_UPDATE_COLLECTION' && message.sessionID && message.target) {
+    updateZoteroSessionTarget(String(message.sessionID), String(message.target))
+      .then((ok) => sendResponse({ ok }))
+      .catch(() => sendResponse({ ok: false }));
     return true;
   }
 

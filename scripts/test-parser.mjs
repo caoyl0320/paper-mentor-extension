@@ -1488,8 +1488,8 @@ for (const reqId of [
   }
 }
 const docsHtml = fs.readFileSync(path.join(process.cwd(), 'docs', 'index.html'), 'utf8');
-if (!docsHtml.includes('PaperMentor-v0.6.0-chrome.zip')) {
-  throw new Error('docs/index.html missing direct download link to PaperMentor-v0.6.0-chrome.zip');
+if (!docsHtml.includes('PaperMentor-v0.7.0-chrome.zip')) {
+  throw new Error('docs/index.html missing direct download link to PaperMentor-v0.7.0-chrome.zip');
 }
 if (!spHtmlV6.includes('class="ref-sticky-top"')) {
   throw new Error('sidepanel.html missing .ref-sticky-top wrapper for pinned references search bar');
@@ -1500,5 +1500,167 @@ if (!/\.ref-list\s*\{[^}]*overflow-y:\s*auto/s.test(spCssV6)) {
 }
 console.log('v0.6 multi-discipline publishers, metrics DB, settings controls & download page tests passed');
 
-console.log('\nALL v0.6 TESTS PASSED!');
+// 7. v0.7 ENW export, Zotero connector child notes & payload, Socratic Q&A, deduplicated HTML & locked figure CSS
+const tmpV7CitePath = path.join(process.cwd(), 'scripts', '.tmp-v7-cite.mjs');
+const tmpV7ZoteroPath = path.join(process.cwd(), 'scripts', '.tmp-v7-zotero.mjs');
+const tmpV7SocPath = path.join(process.cwd(), 'scripts', '.tmp-v7-soc.mjs');
+try {
+  await esbuild.build({
+    entryPoints: ['src/lib/citationExport.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7CitePath,
+  });
+  await esbuild.build({
+    entryPoints: ['src/lib/zoteroConnector.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7ZoteroPath,
+  });
+  await esbuild.build({
+    entryPoints: ['src/lib/socratic.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: tmpV7SocPath,
+  });
+
+  const { buildEnwCitation } = await import(pathToFileURL(tmpV7CitePath).href + `?t=${Date.now()}`);
+  const { buildZoteroChildNotesHtml, buildZoteroSaveItemsPayload } = await import(
+    pathToFileURL(tmpV7ZoteroPath).href + `?t=${Date.now()}`
+  );
+  const { buildSocraticQaMessages, parseSocraticQaResponse } = await import(
+    pathToFileURL(tmpV7SocPath).href + `?t=${Date.now()}`
+  );
+
+  const v7Paper = {
+    cacheKey: 'doi:10.1038/v7-test',
+    url: 'https://www.nature.com/articles/v7-test',
+    hostname: 'www.nature.com',
+    publisher: 'Nature Portfolio',
+    journal: 'Nature Communications',
+    title: 'PARP1-HPF1 v7 Study',
+    doi: '10.1038/v7-test',
+    authors: ['Sverzhinsky, Aleksandr', 'Huijun Xue'],
+    publishedDate: '2026-03-01',
+    abstractText: 'Test abstract about PARP1-HPF1 dynamics.',
+    paragraphs: [
+      { id: 'p1', index: 1, sectionTitle: 'Introduction', sectionCategory: 'intro', text: 'PARP1 binds nicked DNA.', referencedFigures: ['Fig. 1'] },
+      { id: 'p2', index: 2, sectionTitle: 'Methods', sectionCategory: 'methods', text: 'Cryo-EM grid preparation.', referencedFigures: [] },
+    ],
+    figures: [
+      { id: 'Fig1', label: 'Fig. 1', number: '1', title: 'Assembly', caption: 'Panel a shows complex.', thumbUrl: '', highResUrl: '', referencingParagraphIds: ['p1'] },
+    ],
+    attachments: [],
+    accessions: [{ database: 'PDB', accession: '9MI8', url: 'https://www.rcsb.org/structure/9MI8', context: 'Model' }],
+    dataAvailabilityText: 'PDB 9MI8',
+    codeAvailabilityText: '',
+    peerReviewHtmlText: '',
+    references: [],
+    extractedAt: Date.now(),
+  };
+
+  const enw = buildEnwCitation(v7Paper, 'https://example.com/oa.pdf');
+  if (
+    !enw.includes('%0 Journal Article') ||
+    !enw.includes('%T PARP1-HPF1 v7 Study') ||
+    !enw.includes('%R 10.1038/v7-test') ||
+    !enw.includes('%J Nature Communications') ||
+    !enw.includes('%> https://example.com/oa.pdf')
+  ) {
+    throw new Error('buildEnwCitation missing expected fields:\n' + enw);
+  }
+
+  const v7Cache = {
+    cacheKey: v7Paper.cacheKey,
+    title: v7Paper.title,
+    doi: v7Paper.doi,
+    url: v7Paper.url,
+    updatedAt: Date.now(),
+    overviewMarkdown: '## 总结\n本文揭示了核心组装机制。',
+    paragraphs: {
+      p1: { paragraphId: 'p1', role: '背景', plainExplanation: '说明背景', logicChain: 'A->B', keyTerms: [], takeaway: '记住要点' },
+    },
+    figures: { Fig1: '### Panel a\n展示复合物结构。' },
+    chatHistory: [],
+    socraticQaByFocus: {
+      figures: {
+        focus: 'figures',
+        generatedAt: Date.now(),
+        items: [{ id: 's1', tag: '对照严谨性', question: '为何加 EB47？', socraticHint: '看 Fig. 1e 对照', suggestedAnswer: '用于稳定构象。', relatedRef: 'Fig. 1e' }],
+      },
+    },
+  };
+
+  const v7Notes = buildZoteroChildNotesHtml(
+    v7Paper,
+    v7Cache,
+    [{ id: 'h1', cacheKey: v7Paper.cacheKey, startOffset: 0, endOffset: 5, exact: 'PARP1', prefix: '', suffix: '', color: 'yellow', note: '关键蛋白', createdAt: 1, updatedAt: 1 }],
+    ['overview', 'paragraphs', 'figures', 'methods', 'socratic', 'annotations']
+  );
+  if (v7Notes.length !== 6) {
+    throw new Error(`Expected 6 Zotero child notes (all modules), got ${v7Notes.length}`);
+  }
+  const zPayload = buildZoteroSaveItemsPayload(v7Paper, {
+    sessionID: 'pm-test',
+    oaPdfUrl: 'https://example.com/oa.pdf',
+    notes: v7Notes,
+  });
+  if (
+    zPayload.items[0].itemType !== 'journalArticle' ||
+    zPayload.items[0].creators.length !== 2 ||
+    zPayload.items[0].creators[0].lastName !== 'Sverzhinsky' ||
+    zPayload.items[0].attachments.length !== 1 ||
+    zPayload.items[0].notes.length !== 6
+  ) {
+    throw new Error('buildZoteroSaveItemsPayload mismatch: ' + JSON.stringify(zPayload));
+  }
+
+  const socMsgs = buildSocraticQaMessages(v7Paper, v7Cache, 'figures');
+  if (socMsgs.length !== 2 || !socMsgs[1].content.includes('Panel a shows complex')) {
+    throw new Error('buildSocraticQaMessages missing figure context');
+  }
+  const parsedSoc = parseSocraticQaResponse(
+    '```json\n{"items":[{"tag":"替代解释","question":"是否有其他构象解释？","socraticHint":"回看 2D 分类","suggestedAnswer":"作者补充了倾斜采集。","relatedRef":"Fig. 1f"}]}\n```'
+  );
+  if (parsedSoc.length !== 1 || parsedSoc[0].tag !== '替代解释') {
+    throw new Error('parseSocraticQaResponse failed: ' + JSON.stringify(parsedSoc));
+  }
+
+  const spHtmlV7 = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.html'), 'utf8');
+  for (const reqId of [
+    'id="zotero-toast-bar"',
+    'id="btn-voice-sub-socratic"',
+    'id="btn-run-socratic"',
+    'id="btn-export-ppt-script"',
+    'id="btn-export-zotero-notes"',
+    'id="export-module-checks"',
+  ]) {
+    if (!spHtmlV7.includes(reqId)) {
+      throw new Error(`sidepanel.html missing v0.7 element ${reqId}`);
+    }
+  }
+  for (const removedId of ['id="btn-run-lab-meeting"', 'id="btn-send-chat"']) {
+    if (spHtmlV7.includes(removedId)) {
+      throw new Error(`sidepanel.html still contains redundant v0.6 element ${removedId}`);
+    }
+  }
+  const spCssV7 = fs.readFileSync(path.join(process.cwd(), 'public', 'sidepanel.css'), 'utf8');
+  if (!/\.fig-explain-scroll\s*\{[^}]*overflow-y:\s*auto/s.test(spCssV7)) {
+    throw new Error('sidepanel.css .fig-explain-scroll missing overflow-y: auto');
+  }
+  const docsHtmlV7 = fs.readFileSync(path.join(process.cwd(), 'docs', 'index.html'), 'utf8');
+  if (!docsHtmlV7.includes('PaperMentor-v0.7.0-chrome.zip')) {
+    throw new Error('docs/index.html missing v0.7.0 download link');
+  }
+  console.log('v0.7 ENW, Zotero child notes/payload, Socratic Q&A, deduplicated export & locked figure tests passed');
+} finally {
+  fs.rmSync(tmpV7CitePath, { force: true });
+  fs.rmSync(tmpV7ZoteroPath, { force: true });
+  fs.rmSync(tmpV7SocPath, { force: true });
+}
+
+console.log('\nALL v0.7 TESTS PASSED!');
 

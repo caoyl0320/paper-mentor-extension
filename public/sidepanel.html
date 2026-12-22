@@ -169,6 +169,13 @@
       <button type="button" id="btn-stop-stream" class="btn-stop hidden">⏹ 停止生成</button>
     </div>
 
+    <!-- Zotero Direct-Save Collection Switcher Toast -->
+    <div id="zotero-toast-bar" class="zotero-toast-bar hidden">
+      <span id="zotero-toast-text">✅ 已存入 Zotero</span>
+      <select id="sel-zotero-target" class="zotero-target-select hidden" title="切换保存到 Zotero 的其他目录"></select>
+      <button type="button" id="btn-close-zotero-toast" class="ghost-btn btn-xs" title="关闭提示">✕</button>
+    </div>
+
     <!-- Main Scrollable Workspace -->
     <main class="workspace">
       <!-- TAB 1: Global Skeleton Overview -->
@@ -216,77 +223,98 @@
         </div>
       </section>
 
-      <!-- TAB 4: Voice Mentor (Live Speech Q&A + Gaze Awareness + Auto-Locate) -->
+      <!-- TAB 4: Voice Mentor (Live Speech Q&A + Socratic Critical Thinking) -->
       <section id="tab-voice" class="tab-pane">
-        <!-- Mic permission prompt card (shown only when mic not yet granted) -->
-        <div id="mic-auth-card" class="mic-auth-card hidden">
-          <div class="mic-auth-text">
-            <strong>🎙️ 首次使用需开启浏览器麦克风权限</strong>
-            <span>Chrome 侧边栏无法直接弹出授权窗，请点右侧按钮在独立小窗允许一次即可。</span>
-          </div>
-          <button type="button" id="btn-grant-mic-popup" class="primary-btn btn-sm">🔓 一键开启麦克风</button>
+        <div class="voice-sub-switch" role="tablist" aria-label="问导师模式">
+          <button type="button" id="btn-voice-sub-live" class="voice-sub-btn active">🎙️ 实时问导师</button>
+          <button type="button" id="btn-voice-sub-socratic" class="voice-sub-btn">🧠 批判思考与苏格拉底提问</button>
         </div>
 
-        <!-- Gaze Awareness & Companion Controls -->
-        <div class="toolbar-card voice-control-card">
-          <div class="gaze-bar">
-            <span id="voice-gaze-indicator" class="gaze-indicator">👀 正在感知左侧文献位置...</span>
-            <button type="button" id="btn-sync-gaze" class="mini-btn" title="立即同步左侧网页可见段落与划词">🔄 同步视线</button>
-          </div>
-          <div class="voice-switches">
-            <label class="inline-toggle" title="自动读取你左侧正在看或鼠标划选的段落/图表，支持直接问“这段什么意思”">
-              <input type="checkbox" id="chk-voice-gaze" checked />
-              <span>👁️ 感知视线/划词</span>
-            </label>
-            <label class="inline-toggle" title="导师回答第1秒自动在左侧网页滚屏定位并高亮对应段落/图表">
-              <input type="checkbox" id="chk-voice-locate" checked />
-              <span>🎯 自动滚屏定位</span>
-            </label>
-            <label class="inline-toggle" title="导师边生成边分句语音讲给你听">
-              <input type="checkbox" id="chk-voice-tts" checked />
-              <span>🔊 语音播报</span>
-            </label>
-            <select id="sel-tts-rate" class="rate-select" title="导师语音语速">
-              <option value="1.0">1.0x</option>
-              <option value="1.15" selected>1.15x</option>
-              <option value="1.3">1.3x</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Quick Starter Chips -->
-        <div class="voice-quick-bar">
-          <div id="voice-quick-prompts" class="chip-row">
-            <button type="button" class="chip" data-voice-q="这篇文章最核心的实验突破和证据在原文哪一段？带我快速定位看看。">🎯 核心突破在哪段？</button>
-            <button type="button" class="chip" data-voice-q="请给我讲讲我左边屏幕现在正在看的这部分或划选的内容，它在文章里起到什么作用？">👀 讲讲左边正看的</button>
-            <button type="button" class="chip" data-voice-q="作者最关键的对照实验是怎么设计的？怎么排除其他干扰因素的？">🧪 对照逻辑怎么设的？</button>
-            <button type="button" class="chip" data-voice-q="作者在原文哪里讨论了这项研究的局限性或还没解决的问题？">⚖️ 局限性在哪段？</button>
-          </div>
-          <button type="button" id="btn-clear-voice" class="mini-btn" title="清空语音对话记录并清除左侧聚光灯高亮">🗑️ 清空</button>
-        </div>
-
-        <!-- Voice Conversation Stream -->
-        <div id="voice-chat-list" class="voice-chat-list"></div>
-
-        <!-- Bottom Voice Input Dock -->
-        <div class="voice-dock">
-          <div class="voice-mic-row">
-            <button type="button" id="btn-voice-mic" class="mic-main-btn">🎙️ 点击开口问导师</button>
-            <select id="sel-stt-lang" class="rate-select" title="语音识别语言">
-              <option value="zh-CN" selected>中英混说</option>
-              <option value="en-US">English</option>
-            </select>
-            <label class="inline-toggle" title="说完话停顿 1.8 秒自动发送给导师">
-              <input type="checkbox" id="chk-voice-autosend" checked />
-              <span>⚡ 停顿自动发</span>
-            </label>
-          </div>
-          <div class="chat-input-row mt-6">
-            <textarea id="voice-input" rows="2" placeholder="点击上方麦克风直接开口问（支持随时文字微调），例如：‘图1e为什么要加未标记的PARP1？’ 或直接划选左侧句子问‘这句话怎么理解？’"></textarea>
-            <div class="voice-send-col">
-              <button type="button" id="btn-voice-send" class="primary-btn btn-sm">发送</button>
-              <button type="button" id="btn-voice-mute-now" class="btn-stop hidden" title="立刻打断当前导师语音播报">⏹ 闭麦</button>
+        <div id="voice-sub-live-pane">
+          <!-- Mic permission prompt card (shown only when mic not yet granted) -->
+          <div id="mic-auth-card" class="mic-auth-card hidden">
+            <div class="mic-auth-text">
+              <strong>🎙️ 首次使用需开启浏览器麦克风权限</strong>
+              <span>Chrome 侧边栏无法直接弹出授权窗，请点右侧按钮在独立小窗允许一次即可。</span>
             </div>
+            <button type="button" id="btn-grant-mic-popup" class="primary-btn btn-sm">🔓 一键开启麦克风</button>
+          </div>
+
+          <!-- Gaze Awareness & Companion Controls -->
+          <div class="toolbar-card voice-control-card">
+            <div class="gaze-bar">
+              <span id="voice-gaze-indicator" class="gaze-indicator">👀 正在感知左侧文献位置...</span>
+              <button type="button" id="btn-sync-gaze" class="mini-btn" title="立即同步左侧网页可见段落与划词">🔄 同步视线</button>
+            </div>
+            <div class="voice-switches">
+              <label class="inline-toggle" title="自动读取你左侧正在看或鼠标划选的段落/图表，支持直接问“这段什么意思”">
+                <input type="checkbox" id="chk-voice-gaze" checked />
+                <span>👁️ 感知视线/划词</span>
+              </label>
+              <label class="inline-toggle" title="导师回答第1秒自动在左侧网页滚屏定位并高亮对应段落/图表">
+                <input type="checkbox" id="chk-voice-locate" checked />
+                <span>🎯 自动滚屏定位</span>
+              </label>
+              <label class="inline-toggle" title="导师边生成边分句语音讲给你听">
+                <input type="checkbox" id="chk-voice-tts" checked />
+                <span>🔊 语音播报</span>
+              </label>
+              <select id="sel-tts-rate" class="rate-select" title="导师语音语速">
+                <option value="1.0">1.0x</option>
+                <option value="1.15" selected>1.15x</option>
+                <option value="1.3">1.3x</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Quick Starter Chips -->
+          <div class="voice-quick-bar">
+            <div id="voice-quick-prompts" class="chip-row">
+              <button type="button" class="chip" data-voice-q="这篇文章最核心的实验突破和证据在原文哪一段？带我快速定位看看。">🎯 核心突破在哪段？</button>
+              <button type="button" class="chip" data-voice-q="请给我讲讲我左边屏幕现在正在看的这部分或划选的内容，它在文章里起到什么作用？">👀 讲讲左边正看的</button>
+              <button type="button" class="chip" data-voice-q="作者最关键的对照实验是怎么设计的？怎么排除其他干扰因素的？">🧪 对照逻辑怎么设的？</button>
+              <button type="button" class="chip" data-voice-q="作者在原文哪里讨论了这项研究的局限性或还没解决的问题？">⚖️ 局限性在哪段？</button>
+            </div>
+            <button type="button" id="btn-clear-voice" class="mini-btn" title="清空语音对话记录并清除左侧聚光灯高亮">🗑️ 清空</button>
+          </div>
+
+          <!-- Voice Conversation Stream -->
+          <div id="voice-chat-list" class="voice-chat-list"></div>
+
+          <!-- Bottom Voice Input Dock -->
+          <div class="voice-dock">
+            <div class="voice-mic-row">
+              <button type="button" id="btn-voice-mic" class="mic-main-btn">🎙️ 点击开口问导师</button>
+              <select id="sel-stt-lang" class="rate-select" title="语音识别语言">
+                <option value="zh-CN" selected>中英混说</option>
+                <option value="en-US">English</option>
+              </select>
+              <label class="inline-toggle" title="说完话停顿 1.8 秒自动发送给导师">
+                <input type="checkbox" id="chk-voice-autosend" checked />
+                <span>⚡ 停顿自动发</span>
+              </label>
+            </div>
+            <div class="chat-input-row mt-6">
+              <textarea id="voice-input" rows="2" placeholder="点击上方麦克风直接开口问（支持随时文字微调），例如：‘图1e为什么要加未标记的PARP1？’ 或直接划选左侧句子问‘这句话怎么理解？’"></textarea>
+              <div class="voice-send-col">
+                <button type="button" id="btn-voice-send" class="primary-btn btn-sm">发送</button>
+                <button type="button" id="btn-voice-mute-now" class="btn-stop hidden" title="立刻打断当前导师语音播报">⏹ 闭麦</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="voice-sub-socratic-pane" class="hidden">
+          <div class="action-card">
+            <div class="section-subtitle">🧠 学会提问与批判思考（苏格拉底式答辩训练）</div>
+            <div class="action-card-desc">选择聚焦维度，AI 导师将模拟组会 PI / 审稿人提出 5~6 个尖锐追问：先用<strong>苏格拉底引导反问</strong>启发你自己思考，再可展开<strong>参考高分答辩回答</strong>或一键发给导师深挖。</div>
+            <div id="socratic-focus-chips" class="chip-row mt-6"></div>
+            <div class="btn-row mt-8">
+              <button type="button" id="btn-run-socratic" class="primary-btn btn-sm">✨ 生成苏格拉底提问与答辩预案</button>
+            </div>
+          </div>
+          <div id="socratic-qa-list" class="socratic-qa-list">
+            <div class="empty-hint">选择上方聚焦维度并点击生成，即可获得针对本文正文 / 图表 / 方法 / 审稿附件的批判性追问与回答。</div>
           </div>
         </div>
       </section>
@@ -428,9 +456,10 @@
             </div>
           </div>
 
-          <div class="btn-row mt-8">
+          <div class="btn-row mt-8" style="flex-wrap:wrap;gap:6px;">
             <button type="button" id="btn-generate-ppt" class="primary-btn btn-sm">✨ 一键生成全 Figure 汇报 PPT</button>
             <button type="button" id="btn-export-pptx" class="secondary-btn btn-sm" disabled>⬇️ 导出 .pptx 文件</button>
+            <button type="button" id="btn-export-ppt-script" class="ghost-btn btn-sm" disabled title="将所有幻灯片要点与演讲备注汇成完整组会口述讲稿 .md">📄 导出全部口述讲稿 (.md)</button>
           </div>
 
           <div id="ppt-progress-wrap" class="ppt-progress-wrap hidden">
@@ -484,36 +513,25 @@
           </div>
         </div>
 
-        <!-- 2. Markdown Knowledge Base Export -->
+        <!-- 2. Export to Knowledge Base & Zotero (with selectable child-note modules) -->
         <div class="action-card mt-10">
-          <div class="section-subtitle">📥 导出到知识库（Markdown / Obsidian / Notion）</div>
-          <div class="action-card-desc">将本文元数据、高清原图直链、全文概览、逐段精讲、图表解析、方法拆解及 PPT 摘要一键导出。</div>
-          <div class="btn-row">
-            <button type="button" id="btn-download-md" class="primary-btn btn-sm">💾 下载 Markdown (.md)</button>
+          <div class="section-subtitle">📥 导出到知识库 &amp; Zotero（可自由勾选子笔记模块）</div>
+          <div class="action-card-desc">选择要随文献一起沉淀的研读模块（写入 <strong>Zotero 子笔记</strong> 或导出为 Markdown / Obsidian / Notion 笔记）。<br/><span style="color:#64748b;font-size:11px;">提示：提问与组会答辩预案已统一归入「问导师 → 🧠 批判思考与苏格拉底提问」。</span></div>
+          <div id="export-module-checks" class="export-module-checks mt-6">
+            <label class="exp-mod-chip"><input type="checkbox" data-zotero-mod="overview" checked /> 全文概览</label>
+            <label class="exp-mod-chip"><input type="checkbox" data-zotero-mod="paragraphs" checked /> 逐段精讲</label>
+            <label class="exp-mod-chip"><input type="checkbox" data-zotero-mod="figures" checked /> 图表解析</label>
+            <label class="exp-mod-chip"><input type="checkbox" data-zotero-mod="methods" checked /> 方法拆解</label>
+            <label class="exp-mod-chip"><input type="checkbox" data-zotero-mod="socratic" checked /> 批判思考 Q&amp;A</label>
+            <label class="exp-mod-chip"><input type="checkbox" data-zotero-mod="annotations" checked /> 个人划线笔记</label>
+          </div>
+          <div class="btn-row mt-8" style="flex-wrap:wrap;gap:6px;">
+            <button type="button" id="btn-export-zotero-notes" class="primary-btn btn-sm">📚 导出到 Zotero（附所选子笔记）</button>
+            <button type="button" id="btn-download-md" class="secondary-btn btn-sm">💾 下载 Markdown (.md)</button>
             <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文</button>
             <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的 AI 分析缓存（个人划线备注完整保留）">🗑️ 清空缓存</button>
           </div>
         </div>
-
-        <!-- 3. Lab Meeting Outline & Q&A prep -->
-        <details class="action-card mt-8">
-          <summary class="section-subtitle" style="cursor:pointer;margin:0;">🎤 生成纯文字组会提纲 &amp; 导师追问预案（展开使用）</summary>
-          <div class="action-card-desc mt-6">输出口述台词与 3 个组会高频刁钻问题回答预案。</div>
-          <div class="btn-row mt-6">
-            <button type="button" id="btn-run-lab-meeting" class="primary-btn btn-sm">🎤 生成提纲与讲稿</button>
-          </div>
-          <div id="lab-meeting-output" class="markdown-card mt-10 hidden"></div>
-        </details>
-
-        <!-- 4. Quick Follow-up -->
-        <details class="action-card mt-8">
-          <summary class="section-subtitle" style="cursor:pointer;margin:0;">💬 文字追问导师（也可直接切到「问导师」语音对话）</summary>
-          <div id="chat-messages" class="chat-messages mt-6"></div>
-          <div class="chat-input-row">
-            <textarea id="chat-input" rows="2" placeholder="输入你对该论文实验或机制的疑问..."></textarea>
-            <button type="button" id="btn-send-chat" class="primary-btn btn-sm">发送</button>
-          </div>
-        </details>
       </section>
     </main>
 

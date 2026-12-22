@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "PaperMentor 研读导师 v0.6 · 全学科科研精读与学术汇报工作台",
-  "short_name": "PaperMentor v0.6",
-  "version": "0.6.0",
-  "description": "全学科顶刊精读工作台：适配生科/化学/材料/医学/物理/CS 全球主流期刊，支持精准文献搜索跳转、英文原摘要一键翻译、段落/图注即时翻译、顶栏三档拖拽折叠、方法拆解（含数据/试剂超链接）、动态全Figure学术PPT、本地缓存管理、免Key 3篇试用与会员续费反馈。",
+  "name": "PaperMentor 研读导师 v0.7 · Zotero直连与苏格拉底批判研读工作台",
+  "short_name": "PaperMentor v0.7",
+  "version": "0.7.0",
+  "description": "科研全闭环精读工作台：Zotero桌面客户端一键直连入库与多模块子笔记、EndNote原生.enw导出、问导师新增苏格拉底批判思考与答辩预案、图表解析锁图分栏独立滚动、PPT全套口述讲稿导出、全学科期刊适配与免Key 3篇试用。",
   "permissions": [
     "sidePanel",
     "storage",

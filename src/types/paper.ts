@@ -181,6 +181,31 @@ export interface ReferenceSummaryCacheItem {
   updatedAt: number;
 }
 
+export type SocraticFocusArea = 'all' | 'body' | 'figures' | 'methods' | 'attachments';
+
+export interface SocraticQaItem {
+  id: string;
+  tag: string;
+  question: string;
+  socraticHint: string;
+  suggestedAnswer: string;
+  relatedRef?: string;
+}
+
+export interface SocraticQaCache {
+  focus: SocraticFocusArea;
+  items: SocraticQaItem[];
+  generatedAt: number;
+}
+
+export type ZoteroNoteModuleKey =
+  | 'overview'
+  | 'paragraphs'
+  | 'figures'
+  | 'methods'
+  | 'socratic'
+  | 'annotations';
+
 export interface PaperAnalysisCache {
   cacheKey: string;
   title: string;
@@ -201,6 +226,7 @@ export interface PaperAnalysisCache {
   figureCaptionTranslations?: Record<string, { lang: string; captionText: string; titleText?: string }>;
   referenceTranslations?: Record<string, { lang: string; text: string }>;
   referenceSummaries?: Record<string, ReferenceSummaryCacheItem>;
+  socraticQaByFocus?: Partial<Record<SocraticFocusArea, SocraticQaCache>>;
 }
 
 export interface PaperReference {

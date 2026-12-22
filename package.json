@@ -1,6 +1,6 @@
 {
   "name": "paper-mentor-extension",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "研读导师 PaperMentor - 在线学术论文极限消化 Chrome 插件（全局骨架 + 逐段导师带读 + 高清 Figure 逐子图精讲 + 组会提纲与 Markdown 导出）",
   "private": true,
   "type": "module",

@@ -61,11 +61,41 @@ export function buildBibtexCitation(paper: ExtractedPaper): string {
   return `@article{${citeKey},\n${fields.join(',\n')}\n}\n`;
 }
 
-export function downloadCitationFile(content: string, baseTitle: string, ext: 'ris' | 'bib') {
+/**
+ * Generates native EndNote Refer (.enw) format so desktop EndNote can auto-open and import
+ * directly into the active library (especially after checking "Always open files of this type").
+ */
+export function buildEnwCitation(paper: ExtractedPaper, oaPdfUrl?: string): string {
+  const lines: string[] = ['%0 Journal Article'];
+  if (paper.title) lines.push(`%T ${paper.title.replace(/\s+/g, ' ').trim()}`);
+  for (const author of paper.authors || []) {
+    if (author.trim()) lines.push(`%A ${author.trim()}`);
+  }
+  if (paper.journal) lines.push(`%J ${paper.journal.trim()}`);
+  const year = extractYear(paper.publishedDate);
+  if (year) lines.push(`%D ${year}`);
+  if (paper.doi) lines.push(`%R ${paper.doi.trim()}`);
+  if (paper.url) lines.push(`%U ${paper.url.trim()}`);
+  if (oaPdfUrl && /^https?:\/\//i.test(oaPdfUrl)) {
+    lines.push(`%> ${oaPdfUrl.trim()}`);
+  }
+  if (paper.abstractText) {
+    lines.push(`%X ${paper.abstractText.replace(/\s+/g, ' ').trim().slice(0, 2000)}`);
+  }
+  const kwParts = [paper.journal, paper.publisher, 'PaperMentor'].filter(Boolean);
+  for (const kw of kwParts) {
+    lines.push(`%K ${String(kw).trim()}`);
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+export function downloadCitationFile(content: string, baseTitle: string, ext: 'enw' | 'ris' | 'bib') {
   const mime =
-    ext === 'ris'
-      ? 'application/x-research-info-systems;charset=utf-8'
-      : 'application/x-bibtex;charset=utf-8';
+    ext === 'enw'
+      ? 'application/x-endnote-refer;charset=utf-8'
+      : ext === 'ris'
+        ? 'application/x-research-info-systems;charset=utf-8'
+        : 'application/x-bibtex;charset=utf-8';
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
