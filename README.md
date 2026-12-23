@@ -1,78 +1,63 @@
-# 🧬 PaperMentor 研读导师 · AI 论文极限消化 Chrome 插件
+# 🧬 PaperMentor 研读导师 v0.5 · 科研流程化精读与学术汇报工作台
 
-> **让看英文顶刊不再是“生硬机翻 + 来回点大图”，而是“博士生导师坐在一旁带你逐段、逐子图把科研逻辑揉碎消化到极限”。**
+> **“严格贴合顶刊阅读与组会汇报全动线：2×5 流程箭头导航（正文精读 → 消化沉淀）、方法拆解（试剂表 + SOP）、页数随 Figure 动态决定的学术 PPT（含通讯作者照片/履历/链接 + 全部主/附图 + 致谢 Q&A）、EndNote/Zotero 一键导出与 PDF 阅读器默认无遮挡批注。”**
 
-专为生命科学及理工科本科生、研究生打造。无需下载 PDF 再来回切换窗口上传，直接在 Chrome / Edge 打开期刊官网论文页即可一键展开侧边栏精读。
-
----
-
-## ✨ 四大核心能力（MVP v0.1）
-
-1. **🦴 30 秒全局骨架导读**
-   - 一句话人话总结（TL;DR）、领域研究空白（Research Gap）、核心科学假说、实验技术路线图、关联到每张 Figure 的核心证据链、文章局限性与课题借鉴启发。
-2. **📖 逐段“导师带读”拆解 + 网页双语内嵌批注**
-   - 按 `核心正文` / `Abstract` / `Intro` / `Results` / `Discussion` / `Methods` 智能分类过滤。
-   - 标注每段的**论证角色**（如*指出研究空白 / 核心实验结果 / 排他对照验证*）、**导师大白话精讲**、**A → B → C 逻辑推进链**与**生物学专业术语释义**。
-   - 支持 **`📍 定位`** 一键高亮跳转左侧网页原文，或勾选 **`📌 嵌入网页正文对照读`** 将中文导师批注直接插入英文段落下方。
-3. **🖼️ Figure 高清原图自动提取 + 逐子图 (Panel a/b/c...) 精讲**
-   - 自动将期刊网页缩略图无损升级为**高清原图**（如 Nature `/lw685/` → `/full/`、Cell/ScienceDirect `_lrg.jpg`、bioRxiv `.large.jpg` 等）。
-   - 支持在左侧宽屏网页一键弹出**可无级滚轮缩放 & 拖拽的高清原图检视器**，同时右侧侧边栏同屏展示 **Panel a / b / c... 逐子图实验分组、阴阳性对照逻辑、横纵坐标与结论拆解**。
-   - **纯文本模型友好**：默认使用 **DeepSeek** 时，自动打包「完整子图图注 + 正文所有讨论该图的实验结果段落」进行深度图文联读；也支持随时在设置中开启 **Qwen-VL / Gemini / GPT-4o** 多模态像素直读。
-4. **🎤 一键生成组会汇报 PPT 提纲讲稿 + Markdown 全文笔记导出**
-   - 自动规划 8~10 页 Journal Club 组会 PPT（含每页配图建议、第一人称脱稿口述讲稿 + **导师最可能追问的 3 个刁钻问题与回答预案**）。
-   - 内置**基于本文全文与图注的随时追问对话框**。
-   - 一键下载或复制完整 `.md` 精读笔记（含高清图直链），无缝导入 **Obsidian / Notion / 思源笔记**。
-   - **DOI 级本地缓存**：同一篇论文精读过的内容自动保存在本地浏览器，再次打开秒出，不重复消耗 Token。
+> [!NOTE]
+> **五版本独立并存说明（绝不覆盖旧版）**：
+> | 分支 | 版本 | 核心定位 |
+> | :--- | :--- | :--- |
+> | `main` | `v0.1.0` | 基础精读 MVP（全局骨架 + 逐段带读 + 高清大图逐子图精讲 + 组会提纲导出） |
+> | `v0.2-voice-mentor` | `v0.2.0` | 语音导师伴读版（实时语音问答 + 视线划词感知 + 秒级滚屏定位） |
+> | `v0.3-notes-attachments` | `v0.3.0` | 高亮笔记与审稿附件版（持久化多色划线备注 + 透明审稿意见/SI PDF/Source Data XLSX 本地解析） |
+> | `v0.4-ppt-generator` | `v0.4.0` | PPT/定位/PDF批注/42语种翻译/IF/Sci-Hub/收藏夹/引文神经网络版 |
+> | **`v0.5-workflow-studio`（本分支）** | **`v0.5.0`** | **流程化工作台升级版（2×5 箭头线性图标导航、方法拆解、动态全 Figure PPT 模板与通讯作者页、PPT 并入「汇报导出」、EndNote/Zotero 导出、生物缩写防误翻、PDF 阅读器默认收起批注栏）** |
 
 ---
 
-## 📚 已优先适配的学术站点
+## ✨ v0.5 核心升级亮点
 
-- **Nature Portfolio / Springer Nature / BMC**（`nature.com`、`link.springer.com`、`biomedcentral.com`）
-- **Cell Press**（`cell.com`）
-- **ScienceDirect / Elsevier**（`sciencedirect.com`）
-- **PubMed / PubMed Central**（`pmc.ncbi.nlm.nih.gov`、`pubmed.ncbi.nlm.nih.gov`）
-- **PNAS**（`pnas.org`）、**EMBO Press**（`embopress.org`）、**Science**（`science.org`）、**eLife**（`elifesciences.org`）、**Wiley**（`onlinelibrary.wiley.com`）
-- **bioRxiv / medRxiv**、**arXiv HTML / ar5iv** + 通用学术网页智能兜底解析
+### 1. 2×5 流程化箭头美学导航（统一线性 SVG 图标 + 微角标）
+* **第 1 行（读论文主线）**：`全文概览` › `逐段精讲` › `图表解析` › `方法拆解` › `附件`
+* **第 2 行（研与用闭环）**：`问导师` › `引文网络` › `在线笔记` › `收藏夹` › `汇报导出`
+* 原独立的 PPT 功能已合并入 **「汇报导出」**，布局更紧凑高级；数量徽章采用右上角精致圆点角标；并修复了非论文网页误显示「被引」的问题。
 
----
+### 2. 🧪 全新「方法拆解」页签（第 1 行第 4 列）
+* 自动汇总全文 `Methods` 及已解析的附属材料实验段。
+* 一键提取 **试剂与材料清单表格**（抗体、蛋白/酶、细胞系/菌株、质粒/引物、化学试剂，支持一键复制 Markdown 表或导出 Excel 兼容的 UTF-8 BOM `.csv`）。
+* 自动生成 **仪器设备与分析软件表** 及 **分步可执行实验 SOP**（高亮温度、时间、转速、浓度及避坑提示）。
 
-## 🚀 零门槛安装步骤（电脑无需安装 Node.js！）
+### 3. 🎞️ 动态全 Figure 学术 PPT 模板（页数由 Figure 数量决定）
+* **第 1 页**：Paper 标题封面（英文主标题 + 中文副标题、期刊、作者、DOI）
+* **第 2 页**：**背景介绍 · 通讯作者简介** — 自动识别通讯作者（网页 DOM + OpenAlex + ORCID），抓取公开头像（无则生成主题色学术首字母头像，且支持侧边栏 **「📷 替换照片」** 一键上传本地照片高清嵌入 `.pptx`）、任职履历要点及可点击主页链接。
+* **第 3 页**：**论文内容分享总览** — 四象限卡片：当前领域研究进展、本文主要结论、主要研究方法与技术、本研究局限性。
+* **第 4 页起（动态页数）**：**全部主图与对应附图逐页展开** — 左侧高清原图，右侧 `Figure Legend` 精炼总结要点，关联附图紧随对应主图下一页制作，每一页演讲备注均提供 **讲解思路 + 口述话术**。
+* **最后 1 页**：**致谢与提问环节（Thank You & Q&A）** 收尾，附延伸讨论方向。
 
-仓库中已内置编译好的 **[`dist/`](./dist) 插件成品文件夹**，下载即可直接装进 Chrome / Edge：
-
-### 第 1 步：下载代码到你电脑
-- **方式 A（最简单，无需命令行）**：点击本仓库页面右上角绿色的 **`<> Code`** 按钮 → 点击 **`Download ZIP`** → 解压到你电脑任意固定文件夹（如桌面或文档目录）。
-- **方式 B（使用 Git，后续更新只需 `git pull`）**：
-  ```bash
-  git clone https://github.com/caoyl0320/paper-mentor-extension.git
-  ```
-
-### 第 2 步：加载到 Chrome（或 Edge）浏览器
-1. 打开 Chrome 浏览器，在地址栏输入 `chrome://extensions/` 并回车（Edge 浏览器输入 `edge://extensions/`）。
-2. 打开页面右上角的 **「开发者模式」(Developer mode)** 开关。
-3. 点击左上角的 **「加载已解压的扩展程序」(Load unpacked)**。
-4. **注意：选中刚解压目录里面的 `dist` 文件夹**（不要选外层根目录，选里面包含 `manifest.json` 的那个 `dist` 文件夹）！
-5. 点击浏览器右上角拼图图标 🧩，把 **PaperMentor 研读导师** 固定（Pin 📌）到工具栏。
-
-### 第 3 步：填入你的 DeepSeek API Key 并实测
-1. 打开测试文献（例如：[Nature Communications: PARP1-HPF1 structure and dynamics...](https://www.nature.com/articles/s41467-026-69375-3)）。
-2. 点击网页右下角悬浮胶囊 **「🧬 AI 论文导师精读」**（或点击浏览器右上角插件图标）打开右侧精读面板。
-3. 在弹出的 **「⚙️ 大模型 API 设置」** 中：
-   - 服务商默认已选好 **DeepSeek 官方**（Base URL `https://api.deepseek.com`，模型 `deepseek-chat`）。
-   - 粘贴你的 DeepSeek API Key（`sk-...`）→ 点击 **「🔌 测试连接」** → 点击 **「💾 保存设置」**。
-4. 现在你可以直接体验：
-   - 点击 **「✨ 一键生成导师全局导读」**
-   - 切换到 **「📖 逐段带读」** 拆解 `Intro` / `Results`，并勾选 **「📌 嵌入网页正文对照读」**
-   - 切换到 **「🖼️ 图表精讲」**（或直接点击网页里每张图上方的 `🔍 原地看高清大图` / `🧬 AI 逐子图精讲` 按钮）！
+### 4. 顺手体验优化
+* **EndNote / Zotero 一键导出**：顶部快捷栏提供 `EndNote (.ris)` 和 `Zotero (.bib)` 一键下载导入。
+* **生物缩写语境防误翻**：划词翻译时自动检索全文首次定义处（如 `PARP1 = poly(ADP-ribose) polymerase 1`），展示在弹窗顶部防机翻误解。
+* **PDF 批注阅读器默认收起批注栏**：从附件打开 PDF 时自动隐藏左侧批注栏并自适应宽度，点击左上角 `☰ 批注` 随时展开。
 
 ---
 
-## 🛠️ 开发者二次开发指南（如需自己修改源码）
+## 🚀 安装与体验 v0.5（电脑无需装 Node.js）
+
+1. 下载本分支 ZIP（右上角 **`<> Code` → `Download ZIP`**）并解压到新文件夹，或执行：
+   ```bash
+   git clone -b v0.5-workflow-studio https://github.com/caoyl0320/paper-mentor-extension.git paper-mentor-v0.5
+   ```
+2. Chrome 打开 `chrome://extensions/` → 开启 **「开发者模式」** → **「加载已解压的扩展程序」** → 选择解压目录下的 **`dist`**（名称显示 `PaperMentor 研读导师 v0.5`）。
+3. 打开测试文献 [Nature Communications `s41467-026-69375-3`](https://www.nature.com/articles/s41467-026-69375-3)，即可按 **2×5 流程箭头** 体验完整研读、方法拆解、EndNote/Zotero 导出与动态全 Figure PPT 生成！
+
+---
+
+## 🛠️ 开发者构建与测试
 
 ```bash
 npm install
-npm test        # 运行期刊 DOM 与高清图解析器自动化测试
-npm run build   # 重新编译打包到 dist/
+npx tsc --noEmit  # TypeScript 严格类型检查
+npm test          # 全链路测试（含 v0.5 EndNote/Zotero、缩写定义、方法拆解CSV、动态全Figure PPTX）
+npm run build     # 编译全部扩展产物到 dist/
 ```
-修改重新编译后，回到 `chrome://extensions/` 点击插件卡片上的刷新图标 🔄 即可生效。
+
+

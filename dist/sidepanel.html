@@ -19,7 +19,8 @@
           </div>
         </div>
         <div class="top-actions">
-          <button type="button" id="btn-refresh-paper" class="icon-btn" title="重新抓取当前网页论文">🔄 抓取</button>
+          <button type="button" id="btn-toggle-topbar" class="icon-btn" title="折叠顶部功能栏以扩大阅读空间">▲ 收起</button>
+          <button type="button" id="btn-refresh-paper" class="icon-btn" title="重新抓取当前网页正文、图表与参考文献（适合懒加载页面或切文后同步）">🔄</button>
           <button type="button" id="btn-open-settings" class="icon-btn settings-btn" title="配置大模型 API Key">⚙️ 设置</button>
         </div>
       </div>
@@ -28,19 +29,139 @@
       <div id="paper-meta-card" class="paper-meta-card">
         <div class="paper-badges">
           <span id="meta-journal" class="badge badge-teal">等待识别期刊网页...</span>
+          <span id="meta-if" class="badge badge-if hidden">IF --</span>
+          <span id="meta-quartile" class="badge badge-blue hidden">Q1</span>
+          <span id="meta-cited" class="badge badge-slate hidden">被引 --</span>
           <span id="meta-stats" class="badge badge-slate">-- 段 · -- 图</span>
         </div>
         <h1 id="meta-title" class="paper-title">请在左侧打开任意英文期刊论文网页（如 Nature / Cell / PMC / ScienceDirect / PNAS）</h1>
+
+        <!-- v0.4 Native PDF Hint Banner (shown when active tab is Chrome's built-in PDF viewer) -->
+        <div id="native-pdf-banner" class="native-pdf-banner hidden">
+          <span>检测到当前是原生 PDF 标签页，Chrome 限制插件注入。</span>
+          <button type="button" id="btn-open-in-pm-pdf" class="primary-btn btn-xs">📖 用 PaperMentor 阅读器打开（可批注定位）</button>
+        </div>
+
+        <!-- v0.5 Quick Paper Action Bar: Bookmark, Sci-Hub, OA PDF, EndNote/Zotero, Page Translate -->
+        <div class="quick-tool-bar">
+          <button type="button" id="btn-quick-bookmark" class="qt-btn" title="收藏当前论文到自定义文件夹">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span>收藏</span>
+          </button>
+          <button type="button" id="btn-quick-scihub" class="qt-btn qt-scihub" title="在新标签页打开 Sci-Hub 下载该论文">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span>Sci-Hub</span>
+          </button>
+          <button type="button" id="btn-quick-oa-pdf" class="qt-btn qt-oa hidden" title="在 PaperMentor 阅读器中打开官方免费 OA PDF">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>OA PDF</span>
+          </button>
+          <button type="button" id="btn-export-endnote" class="qt-btn qt-cite" title="一键导出标准 .ris 文件到 EndNote / Zotero">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>EndNote</span>
+          </button>
+          <button type="button" id="btn-export-zotero" class="qt-btn qt-cite" title="一键导出标准 .bib 文件到 Zotero / Overleaf">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>Zotero</span>
+          </button>
+          <span class="qt-sep"></span>
+          <select id="sel-page-trans-lang" class="qt-select" title="选择翻译目标语言（42种全球主流语种）"></select>
+          <select id="sel-page-trans-mode" class="qt-select qt-mode" title="翻译显示模式">
+            <option value="bilingual">双语</option>
+            <option value="replace">仅译</option>
+          </select>
+          <button type="button" id="btn-toggle-page-trans" class="qt-btn qt-trans" title="一键翻译/还原当前论文网页">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span>翻译</span>
+          </button>
+        </div>
       </div>
 
-      <!-- 4 Main Feature Tabs -->
-      <nav class="main-tabs">
-        <button type="button" class="tab-btn active" data-tab="overview">🦴 全局骨架</button>
-        <button type="button" class="tab-btn" data-tab="paragraphs">📖 逐段带读</button>
-        <button type="button" class="tab-btn" data-tab="figures">🖼️ 图表精讲</button>
-        <button type="button" class="tab-btn" data-tab="export">🎤 组会与导出</button>
+      <!-- 2x5 Workflow Navigation (Row 1: Paper Reading Pipeline, Row 2: Digestion & Output Pipeline) -->
+      <nav class="main-tabs-flow" aria-label="论文研读流程导航">
+        <div class="tab-flow-row">
+          <button type="button" class="tab-btn active" data-tab="overview">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span class="tab-lbl">全文概览</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" data-tab="paragraphs">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="17" y2="12"/><line x1="3" y1="18" x2="19" y2="18"/></svg>
+            <span class="tab-lbl">逐段精讲</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" data-tab="figures">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            <span class="tab-lbl">图表解析</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-methods" data-tab="methods">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 18.2A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.8L14 9.5V3"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
+            <span class="tab-lbl">方法拆解</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-attachments" data-tab="attachments">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <span class="tab-lbl">附件</span>
+            <span class="tab-badge hidden" id="badge-attachments">0</span>
+          </button>
+        </div>
+        <div class="tab-flow-row">
+          <button type="button" class="tab-btn" data-tab="voice">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="tab-lbl">问导师</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-citations" data-tab="citations">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><line x1="6.7" y1="7.3" x2="10.1" y2="10.4"/><line x1="17.3" y1="7.3" x2="13.9" y2="10.4"/><line x1="6.7" y1="16.7" x2="10.1" y2="13.6"/><line x1="17.3" y1="16.7" x2="13.9" y2="13.6"/></svg>
+            <span class="tab-lbl">引文网络</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-annotations" data-tab="annotations">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span class="tab-lbl">在线笔记</span>
+            <span class="tab-badge hidden" id="badge-annotations">0</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-bookmarks" data-tab="bookmarks">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span class="tab-lbl">收藏夹</span>
+            <span class="tab-badge hidden" id="badge-bookmarks">0</span>
+          </button>
+          <span class="tab-arrow" aria-hidden="true">›</span>
+          <button type="button" class="tab-btn" id="tab-btn-export" data-tab="export">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            <span class="tab-lbl">汇报导出</span>
+            <span class="tab-badge hidden" id="badge-ppt">0</span>
+          </button>
+        </div>
       </nav>
+
+      <!-- Compact / Fullscreen Restore Bar -->
+      <div id="topbar-compact-bar" class="topbar-compact-bar hidden">
+        <div class="compact-bar-left">
+          <span class="compact-logo">🧬</span>
+          <select id="sel-compact-tab" class="compact-tab-select" title="快速切换功能模块">
+            <option value="overview">全文概览</option>
+            <option value="paragraphs">逐段精讲</option>
+            <option value="figures">图表解析</option>
+            <option value="methods">方法拆解</option>
+            <option value="attachments">附件 &amp; 参考文献</option>
+            <option value="voice">问导师</option>
+            <option value="citations">引文网络</option>
+            <option value="annotations">在线笔记</option>
+            <option value="bookmarks">收藏夹</option>
+            <option value="export">汇报导出</option>
+          </select>
+        </div>
+        <button type="button" id="btn-expand-topbar" class="compact-expand-btn" title="展开顶部论文信息与 2×5 功能键">▼ 展开功能栏</button>
+      </div>
     </header>
+
+    <!-- Bottom-Sheet Style Drag Handle (drag up to collapse/expand content area, click to toggle) -->
+    <div class="workspace-drag-handle" id="workspace-drag-handle" title="按住向上拖动可覆盖顶部功能栏扩大空间，单击切换折叠">
+      <span class="drag-pill"></span>
+    </div>
 
     <!-- Global Error / Info Banner -->
     <div id="status-banner" class="status-banner hidden">
@@ -71,6 +192,7 @@
           <div id="section-filters" class="chip-row"></div>
           <div class="para-controls">
             <button type="button" id="btn-batch-paragraphs" class="primary-btn btn-sm">🚀 批量拆解当前章节</button>
+            <button type="button" id="btn-batch-translate-paragraphs" class="secondary-btn btn-sm" title="按顶部目标语种批量翻译当前章节段落并缓存">🌐 批量翻译当前章</button>
             <label class="inline-toggle" title="将已拆解的中文导师批注直接插入到左侧英文网页每个段落下方">
               <input type="checkbox" id="chk-inline-webpage" />
               <span>📌 嵌入网页正文对照读</span>
@@ -94,38 +216,304 @@
         </div>
       </section>
 
-      <!-- TAB 4: Lab Meeting PPT Outline, Q&A & Markdown Export -->
-      <section id="tab-export" class="tab-pane">
-        <!-- Export Bar -->
-        <div class="action-card">
-          <div class="section-subtitle">📥 沉淀到个人知识库 (Obsidian / Notion / 思源)</div>
-          <div class="action-card-desc">将本文元数据、高清原图直链、全局骨架、所有已拆解段落、图表精讲及组会讲稿一键打包导出。</div>
-          <div class="btn-row">
-            <button type="button" id="btn-download-md" class="primary-btn btn-sm">💾 下载 Markdown 笔记 (.md)</button>
-            <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文 Markdown</button>
-            <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的本地缓存记录">🗑️ 清空缓存</button>
+      <!-- TAB 4: Voice Mentor (Live Speech Q&A + Gaze Awareness + Auto-Locate) -->
+      <section id="tab-voice" class="tab-pane">
+        <!-- Mic permission prompt card (shown only when mic not yet granted) -->
+        <div id="mic-auth-card" class="mic-auth-card hidden">
+          <div class="mic-auth-text">
+            <strong>🎙️ 首次使用需开启浏览器麦克风权限</strong>
+            <span>Chrome 侧边栏无法直接弹出授权窗，请点右侧按钮在独立小窗允许一次即可。</span>
+          </div>
+          <button type="button" id="btn-grant-mic-popup" class="primary-btn btn-sm">🔓 一键开启麦克风</button>
+        </div>
+
+        <!-- Gaze Awareness & Companion Controls -->
+        <div class="toolbar-card voice-control-card">
+          <div class="gaze-bar">
+            <span id="voice-gaze-indicator" class="gaze-indicator">👀 正在感知左侧文献位置...</span>
+            <button type="button" id="btn-sync-gaze" class="mini-btn" title="立即同步左侧网页可见段落与划词">🔄 同步视线</button>
+          </div>
+          <div class="voice-switches">
+            <label class="inline-toggle" title="自动读取你左侧正在看或鼠标划选的段落/图表，支持直接问“这段什么意思”">
+              <input type="checkbox" id="chk-voice-gaze" checked />
+              <span>👁️ 感知视线/划词</span>
+            </label>
+            <label class="inline-toggle" title="导师回答第1秒自动在左侧网页滚屏定位并高亮对应段落/图表">
+              <input type="checkbox" id="chk-voice-locate" checked />
+              <span>🎯 自动滚屏定位</span>
+            </label>
+            <label class="inline-toggle" title="导师边生成边分句语音讲给你听">
+              <input type="checkbox" id="chk-voice-tts" checked />
+              <span>🔊 语音播报</span>
+            </label>
+            <select id="sel-tts-rate" class="rate-select" title="导师语音语速">
+              <option value="1.0">1.0x</option>
+              <option value="1.15" selected>1.15x</option>
+              <option value="1.3">1.3x</option>
+            </select>
           </div>
         </div>
 
-        <!-- Lab Meeting PPT Generator -->
+        <!-- Quick Starter Chips -->
+        <div class="voice-quick-bar">
+          <div id="voice-quick-prompts" class="chip-row">
+            <button type="button" class="chip" data-voice-q="这篇文章最核心的实验突破和证据在原文哪一段？带我快速定位看看。">🎯 核心突破在哪段？</button>
+            <button type="button" class="chip" data-voice-q="请给我讲讲我左边屏幕现在正在看的这部分或划选的内容，它在文章里起到什么作用？">👀 讲讲左边正看的</button>
+            <button type="button" class="chip" data-voice-q="作者最关键的对照实验是怎么设计的？怎么排除其他干扰因素的？">🧪 对照逻辑怎么设的？</button>
+            <button type="button" class="chip" data-voice-q="作者在原文哪里讨论了这项研究的局限性或还没解决的问题？">⚖️ 局限性在哪段？</button>
+          </div>
+          <button type="button" id="btn-clear-voice" class="mini-btn" title="清空语音对话记录并清除左侧聚光灯高亮">🗑️ 清空</button>
+        </div>
+
+        <!-- Voice Conversation Stream -->
+        <div id="voice-chat-list" class="voice-chat-list"></div>
+
+        <!-- Bottom Voice Input Dock -->
+        <div class="voice-dock">
+          <div class="voice-mic-row">
+            <button type="button" id="btn-voice-mic" class="mic-main-btn">🎙️ 点击开口问导师</button>
+            <select id="sel-stt-lang" class="rate-select" title="语音识别语言">
+              <option value="zh-CN" selected>中英混说</option>
+              <option value="en-US">English</option>
+            </select>
+            <label class="inline-toggle" title="说完话停顿 1.8 秒自动发送给导师">
+              <input type="checkbox" id="chk-voice-autosend" checked />
+              <span>⚡ 停顿自动发</span>
+            </label>
+          </div>
+          <div class="chat-input-row mt-6">
+            <textarea id="voice-input" rows="2" placeholder="点击上方麦克风直接开口问（支持随时文字微调），例如：‘图1e为什么要加未标记的PARP1？’ 或直接划选左侧句子问‘这句话怎么理解？’"></textarea>
+            <div class="voice-send-col">
+              <button type="button" id="btn-voice-send" class="primary-btn btn-sm">发送</button>
+              <button type="button" id="btn-voice-mute-now" class="btn-stop hidden" title="立刻打断当前导师语音播报">⏹ 闭麦</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: Persistent Webpage Highlights & Notes -->
+      <section id="tab-annotations" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="action-card-desc" style="margin-bottom: 7px;">
+            <strong>🖍️ 网页划线与备注（按 DOI 永久保存）：</strong>在左侧论文中用鼠标划选任意英文句子，即可一键多色高亮或写备注；下次重新打开该文献网页时自动还原！
+          </div>
+          <div id="annotation-color-filters" class="chip-row">
+            <button type="button" class="chip active" data-hl-filter="all">全部</button>
+            <button type="button" class="chip" data-hl-filter="yellow">🟡 重点</button>
+            <button type="button" class="chip" data-hl-filter="green">🟢 实验</button>
+            <button type="button" class="chip" data-hl-filter="blue">🔵 机制</button>
+            <button type="button" class="chip" data-hl-filter="pink">🩷 疑问</button>
+          </div>
+        </div>
+        <div id="annotations-list" class="annotations-list"></div>
+      </section>
+
+      <!-- TAB 6: Peer Review, Supplementary Materials, Source Data & Accessions -->
+      <section id="tab-attachments" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="att-top-row">
+            <span id="attachments-summary-badge" class="badge badge-teal">正在探测附属资源...</span>
+            <label class="inline-toggle" title="在「语音导师」和「随时追问」中自动引用已解析的审稿意见、原始数据与附属材料">
+              <input type="checkbox" id="chk-include-att-qa" checked />
+              <span>🧠 纳入导师问答库</span>
+            </label>
+          </div>
+        </div>
+        <div id="attachments-list" class="attachments-list"></div>
+
+        <!-- References Section (replaces duplicated Data Availability, which is unified under Methods Breakdown) -->
+        <div id="references-section" class="action-card ref-section-card">
+          <div class="ref-sticky-top">
+            <div class="ref-header-row">
+              <div class="ref-header-left">
+                <span class="section-subtitle" style="margin:0;">📚 参考文献（References）</span>
+                <span id="ref-count-badge" class="badge badge-slate">0 篇</span>
+              </div>
+              <div class="ref-header-actions">
+                <button type="button" id="btn-ref-batch-translate" class="secondary-btn btn-xs" title="批量翻译当前筛选出的参考文献标题（单次最多25条）">🌐 批量翻译</button>
+                <button type="button" id="btn-ref-fullscreen" class="ghost-btn btn-xs" title="占满整个右侧面板阅读参考文献">⤢ 占屏</button>
+              </div>
+            </div>
+            <div class="ref-filter-row">
+              <input type="search" id="ref-search-input" class="field-input" placeholder="🔍 输入编号（如 16）回车定位，或搜关键词/期刊..." />
+              <button type="button" id="btn-ref-search-go" class="primary-btn btn-xs" title="精准定位并高亮跳转">定位</button>
+              <div id="ref-scope-chips" class="chip-row">
+                <button type="button" class="chip active" data-ref-scope="all">全部</button>
+                <button type="button" class="chip" data-ref-scope="intro">仅引言引用</button>
+              </div>
+            </div>
+          </div>
+          <div id="references-list" class="ref-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: Methods Breakdown (Reagents Table + Instruments + Executable SOP) -->
+      <section id="tab-methods" class="tab-pane">
         <div class="action-card">
-          <div class="section-subtitle">🎤 一键生成组会汇报 PPT 提纲 & 口述讲稿</div>
-          <div class="action-card-desc">自动规划 8~10 页组会 PPT 结构（含每页配图建议、脱稿口述台词）+ 导师最可能追问的 3 个刁钻问题与回答预案。</div>
+          <div class="section-subtitle">🧪 方法拆解（试剂清单 + 仪器软件 + 可复现实验 SOP）</div>
+          <div class="action-card-desc">自动汇总全文 Methods（及已解析的附属材料实验段），一键整理抗体/试剂/细胞系/质粒清单表格（可导出 CSV）与分步可执行 SOP，突出关键温度、时间、浓度及避坑提示。</div>
+          <div class="btn-row mt-8">
+            <button type="button" id="btn-run-methods" class="primary-btn btn-sm">✨ 一键拆解实验方法</button>
+            <button type="button" id="btn-methods-copy-md" class="secondary-btn btn-sm hidden">📋 复制试剂表</button>
+            <button type="button" id="btn-methods-export-csv" class="ghost-btn btn-sm hidden">⬇️ 导出 CSV</button>
+          </div>
+        </div>
+        <div id="methods-output" class="methods-output">
+          <div class="empty-hint">点击上方「✨ 一键拆解实验方法」，快速梳理可带进实验室复现的材料清单与分步操作指南。</div>
+        </div>
+      </section>
+
+      <!-- TAB: Citation & Reference Neural Graph -->
+      <section id="tab-citations" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="cg-toolbar">
+            <button type="button" id="btn-load-cgraph" class="primary-btn btn-sm">🕸️ 加载引文关系网</button>
+            <button type="button" id="btn-cgraph-home" class="ghost-btn btn-xs hidden">🎯 回到本文</button>
+            <span id="cgraph-stats-badge" class="badge badge-slate">尚未加载</span>
+          </div>
+          <div class="cg-controls-row">
+            <span class="cg-legend"><i class="dot-ref"></i>参考文献 (上游)</span>
+            <span class="cg-legend"><i class="dot-center"></i>当前论文</span>
+            <span class="cg-legend"><i class="dot-cite"></i>施引文献 (下游)</span>
+            <div class="cg-zoom-btns">
+              <button type="button" id="btn-cg-zoom-out" class="ghost-btn btn-xs">－</button>
+              <button type="button" id="btn-cg-reset" class="ghost-btn btn-xs">重置</button>
+              <button type="button" id="btn-cg-zoom-in" class="ghost-btn btn-xs">＋</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="citation-graph-stage" class="cg-stage">
+          <div class="empty-hint">点击上方「🕸️ 加载引文关系网」，自动聚合 OpenAlex + Europe PMC + 原文参考文献，生成可拖拽缩放的文献引用/被引用神经网络。<br/><br/>💡 <b>单击节点</b>查看详情与 Sci-Hub 下载；<b>双击节点</b>直接跳转该文献网页！</div>
+        </div>
+
+        <div id="citation-node-detail" class="cg-detail-card hidden"></div>
+
+        <details id="citation-list-drawer" class="ppt-lit-drawer hidden mt-8">
+          <summary id="citation-list-summary">📋 列表视图浏览（0 篇关联文献）</summary>
+          <div id="citation-list-body" class="cg-list-body"></div>
+        </details>
+      </section>
+
+      <!-- TAB: Custom Folder Bookmarks -->
+      <section id="tab-bookmarks" class="tab-pane">
+        <div class="toolbar-card">
+          <div class="bm-folder-actions">
+            <button type="button" id="btn-bm-new-folder" class="primary-btn btn-xs">➕ 新建文件夹</button>
+            <button type="button" id="btn-bm-rename-folder" class="ghost-btn btn-xs">✏️ 重命名</button>
+            <button type="button" id="btn-bm-del-folder" class="ghost-btn btn-xs" style="color:#dc2626;">🗑️ 删文件夹</button>
+            <button type="button" id="btn-bm-export" class="ghost-btn btn-xs" style="margin-left:auto;">📤 导出</button>
+            <button type="button" id="btn-bm-import" class="ghost-btn btn-xs">📥 导入</button>
+            <input type="file" id="input-bm-import-file" accept=".json" class="hidden" />
+          </div>
+          <div id="bm-folder-chips" class="chip-row mt-6"></div>
+          <input type="search" id="bm-search-input" class="field-input mt-6" placeholder="🔍 搜索收藏的论文标题、期刊或 DOI..." />
+        </div>
+        <div id="bm-papers-list" class="bm-papers-list"></div>
+      </section>
+
+      <!-- TAB: 汇报导出 (Merged Dynamic All-Figure PPT Studio + Markdown Export + Lab Meeting Outline) -->
+      <section id="tab-export" class="tab-pane">
+        <!-- 1. Dynamic All-Figure Academic PPT Studio -->
+        <div class="action-card">
+          <div class="section-subtitle">🎞️ 动态学术汇报 PPT 生成与导出（页数随 Figure 数量动态决定）</div>
+          <div class="action-card-desc">严格按学术汇报结构生成：<b>① 封面标题</b> → <b>② 通讯作者照片/履历/链接</b> → <b>③ 进展/结论/方法/局限四象限</b> → <b>④ 全部主图与对应附图逐页展开</b>（左侧大图 + 右侧 Legend 总结 + 讲稿备注）→ <b>⑤ 致谢与 Q&amp;A</b>。</div>
+
+          <div class="ppt-theme-row">
+            <span class="ppt-theme-label">视觉主题：</span>
+            <div class="ppt-theme-pills">
+              <button type="button" class="ppt-theme-btn active" data-ppt-theme="navy">深蓝顶刊</button>
+              <button type="button" class="ppt-theme-btn" data-ppt-theme="emerald">生科青绿</button>
+              <button type="button" class="ppt-theme-btn" data-ppt-theme="minimal">极简灰白</button>
+            </div>
+          </div>
+
+          <div class="btn-row mt-8">
+            <button type="button" id="btn-generate-ppt" class="primary-btn btn-sm">✨ 一键生成全 Figure 汇报 PPT</button>
+            <button type="button" id="btn-export-pptx" class="secondary-btn btn-sm" disabled>⬇️ 导出 .pptx 文件</button>
+          </div>
+
+          <div id="ppt-progress-wrap" class="ppt-progress-wrap hidden">
+            <div class="ppt-progress-track">
+              <div id="ppt-progress-bar" class="ppt-progress-fill" style="width: 0%;"></div>
+            </div>
+            <div id="ppt-progress-text" class="ppt-progress-text">准备中...</div>
+          </div>
+        </div>
+
+        <details id="ppt-literature-drawer" class="ppt-lit-drawer hidden">
+          <summary id="ppt-literature-summary">📚 已关联真实背景文献（0 篇）</summary>
+          <div id="ppt-literature-list" class="ppt-lit-list"></div>
+        </details>
+
+        <div id="ppt-preview-container" class="hidden">
+          <div class="ppt-nav-card">
+            <div class="ppt-nav-top">
+              <button type="button" id="btn-ppt-prev" class="ghost-btn btn-xs">◀ 上一页</button>
+              <span id="ppt-slide-counter" class="ppt-slide-counter">1 / 1</span>
+              <button type="button" id="btn-ppt-next" class="ghost-btn btn-xs">下一页 ▶</button>
+            </div>
+            <div id="ppt-slide-pills" class="ppt-slide-pills"></div>
+          </div>
+
+          <div id="ppt-slide-canvas" class="ppt-slide-canvas ppt-theme-navy"></div>
+          <input type="file" id="input-author-photo" accept="image/*" class="hidden" />
+
+          <div class="action-card mt-8">
+            <div class="ppt-editor-header">
+              <span class="section-subtitle" style="margin:0;">🎙️ 当前页演讲思路与口述备注（已写入 .pptx 备注栏）</span>
+              <div class="ppt-tts-actions">
+                <button type="button" id="btn-ppt-tts-note" class="secondary-btn btn-xs">🔊 试听示范</button>
+                <button type="button" id="btn-ppt-tts-stop" class="ghost-btn btn-xs hidden">⏹️ 停止</button>
+              </div>
+            </div>
+            <textarea id="ppt-speaker-notes" class="ppt-notes-textarea" rows="5" placeholder="生成后可随时微调演讲备注，修改将自动保存并写入导出的 .pptx 演讲者备注栏..."></textarea>
+
+            <details class="ppt-inline-edit-drawer mt-8">
+              <summary>✏️ 微调本页标题与要点（自动同步至 .pptx）</summary>
+              <div class="ppt-inline-edit-body">
+                <label class="field-label">页面结论式标题 (Action Title)</label>
+                <input type="text" id="ppt-edit-title" class="field-input" />
+                <label class="field-label mt-6">核心要点（每行一条）</label>
+                <textarea id="ppt-edit-bullets" class="ppt-bullets-textarea" rows="4"></textarea>
+                <div class="btn-row mt-6">
+                  <button type="button" id="btn-ppt-save-slide" class="primary-btn btn-xs">💾 保存本页文字修改</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- 2. Markdown Knowledge Base Export -->
+        <div class="action-card mt-10">
+          <div class="section-subtitle">📥 导出到知识库（Markdown / Obsidian / Notion）</div>
+          <div class="action-card-desc">将本文元数据、高清原图直链、全文概览、逐段精讲、图表解析、方法拆解及 PPT 摘要一键导出。</div>
           <div class="btn-row">
-            <button type="button" id="btn-run-lab-meeting" class="primary-btn btn-sm">🎤 生成组会汇报提纲与讲稿</button>
+            <button type="button" id="btn-download-md" class="primary-btn btn-sm">💾 下载 Markdown (.md)</button>
+            <button type="button" id="btn-copy-md" class="secondary-btn btn-sm">📋 复制全文</button>
+            <button type="button" id="btn-clear-cache" class="ghost-btn btn-sm" title="清空当前论文的 AI 分析缓存（个人划线备注完整保留）">🗑️ 清空缓存</button>
+          </div>
+        </div>
+
+        <!-- 3. Lab Meeting Outline & Q&A prep -->
+        <details class="action-card mt-8">
+          <summary class="section-subtitle" style="cursor:pointer;margin:0;">🎤 生成纯文字组会提纲 &amp; 导师追问预案（展开使用）</summary>
+          <div class="action-card-desc mt-6">输出口述台词与 3 个组会高频刁钻问题回答预案。</div>
+          <div class="btn-row mt-6">
+            <button type="button" id="btn-run-lab-meeting" class="primary-btn btn-sm">🎤 生成提纲与讲稿</button>
           </div>
           <div id="lab-meeting-output" class="markdown-card mt-10 hidden"></div>
-        </div>
+        </details>
 
-        <!-- Free Q&A with Paper -->
-        <div class="action-card">
-          <div class="section-subtitle">💬 随时追问导师（基于本文全文与图注）</div>
-          <div id="chat-messages" class="chat-messages"></div>
+        <!-- 4. Quick Follow-up -->
+        <details class="action-card mt-8">
+          <summary class="section-subtitle" style="cursor:pointer;margin:0;">💬 文字追问导师（也可直接切到「问导师」语音对话）</summary>
+          <div id="chat-messages" class="chat-messages mt-6"></div>
           <div class="chat-input-row">
-            <textarea id="chat-input" rows="2" placeholder="例如：作者在 Fig. 1e 为什么要加未标记的竞争性 PARP1？或者某个对照实验怎么理解？"></textarea>
+            <textarea id="chat-input" rows="2" placeholder="输入你对该论文实验或机制的疑问..."></textarea>
             <button type="button" id="btn-send-chat" class="primary-btn btn-sm">发送</button>
           </div>
-        </div>
+        </details>
       </section>
     </main>
 
@@ -133,51 +521,115 @@
     <div id="settings-modal" class="modal-backdrop hidden">
       <div class="modal-panel">
         <div class="modal-header">
-          <h2>⚙️ 大模型 API 设置</h2>
+          <h2>⚙️ 大模型与学术工具设置</h2>
           <button type="button" id="btn-close-settings" class="icon-btn">✕</button>
         </div>
         <div class="modal-body">
-          <label class="field-label">选择模型服务商预设</label>
-          <select id="cfg-provider" class="field-input"></select>
-          <p id="cfg-provider-help" class="field-help"></p>
+          <div class="auth-mode-switch" role="tablist" aria-label="接入方式">
+            <button type="button" id="btn-mode-hosted" class="auth-mode-btn" data-auth-mode="hosted_trial">☁️ 免 Key 体验 / 授权</button>
+            <button type="button" id="btn-mode-byok" class="auth-mode-btn active" data-auth-mode="byok">🔑 自填 API Key</button>
+          </div>
 
-          <label class="field-label">API Key <span class="req">*</span>（仅加密保存在你本机浏览器，绝不上传第三方）</label>
-          <input type="password" id="cfg-apikey" class="field-input" placeholder="sk-..." autocomplete="off" />
+          <div id="auth-hosted-panel" class="hosted-panel hidden">
+            <div id="hosted-quota-card" class="hosted-quota-card">
+              <div class="hosted-quota-head">
+                <span id="hosted-quota-badge" class="hosted-quota-badge">🎁 免费体验：3 篇额度</span>
+                <button type="button" id="btn-refresh-quota" class="ghost-btn btn-xs">🔄 刷新额度</button>
+              </div>
+              <div id="hosted-quota-detail" class="hosted-quota-detail">同一篇论文内反复执行概览 / 精讲 / 图表 / 方法 / PPT 均只计为 1 篇。</div>
+            </div>
 
-          <label class="field-label">API Base URL</label>
-          <input type="text" id="cfg-baseurl" class="field-input" placeholder="https://api.deepseek.com" />
+            <label class="field-label mt-6">免 Key 代理地址（Cloudflare Worker URL）</label>
+            <input type="text" id="cfg-hosted-url" class="field-input" placeholder="https://papermentor-proxy.yourname.workers.dev" autocomplete="off" />
 
-          <label class="field-label">模型名称 (Model)</label>
-          <div class="model-combo">
-            <input type="text" id="cfg-model" class="field-input" placeholder="deepseek-chat" />
-            <div id="cfg-model-chips" class="chip-row mt-6"></div>
+            <label class="field-label mt-6">内测口令 / 订阅授权码（前 3 篇免填，超额后输入解锁）</label>
+            <input type="text" id="cfg-license-code" class="field-input" placeholder="例如：PM2026 或 VIP-XXXX" autocomplete="off" />
+
+            <label class="field-label mt-6">云端分析模型（默认 DeepSeek，代理配置后可切多模态）</label>
+            <select id="cfg-hosted-model" class="field-input"></select>
+
+            <details class="hosted-pricing-drawer mt-8">
+              <summary>👑 查看订阅方案参考（季付 / 半年 / 年付 / 终身买断）</summary>
+              <div id="hosted-pricing-grid" class="hosted-pricing-grid"></div>
+            </details>
+          </div>
+
+          <div id="auth-byok-panel">
+            <label class="field-label">选择模型服务商预设</label>
+            <select id="cfg-provider" class="field-input"></select>
+            <p id="cfg-provider-help" class="field-help"></p>
+
+            <label class="field-label">API Key <span class="req">*</span>（仅加密保存在你本机浏览器，绝不上传第三方）</label>
+            <input type="password" id="cfg-apikey" class="field-input" placeholder="sk-..." autocomplete="off" />
+
+            <label class="field-label">API Base URL</label>
+            <input type="text" id="cfg-baseurl" class="field-input" placeholder="https://api.deepseek.com" />
+
+            <label class="field-label">模型名称 (Model)</label>
+            <div class="model-combo">
+              <input type="text" id="cfg-model" class="field-input" placeholder="deepseek-chat" />
+              <div id="cfg-model-chips" class="chip-row mt-6"></div>
+            </div>
+
+            <hr class="divider" />
+
+            <label class="inline-toggle">
+              <input type="checkbox" id="cfg-enable-vision" />
+              <span><strong>可选进阶：启用多模态视觉模型直接看图</strong>（不勾选时默认采用“高清图展示 + 完整图注与正文实验段深度联读”，单用 DeepSeek 即可完美运行）</span>
+            </label>
+
+            <div id="vision-extra-fields" class="vision-box hidden">
+              <label class="field-label">视觉接口来源</label>
+              <select id="cfg-vision-provider" class="field-input">
+                <option value="same">直接复用上方主模型（适合主模型已是 Qwen-VL / Gemini / GPT-4o）</option>
+                <option value="qwen_vl">阿里云百炼 Qwen-VL (OpenAI 兼容)</option>
+                <option value="gemini">Google Gemini 原生多模态</option>
+                <option value="openai_compat">其他 OpenAI 兼容视觉接口</option>
+              </select>
+
+              <div id="vision-custom-inputs">
+                <label class="field-label">视觉模型 API Key（留空则复用上方主 Key）</label>
+                <input type="password" id="cfg-vision-apikey" class="field-input" placeholder="sk-... 或 AIza..." />
+
+                <label class="field-label">视觉模型 Base URL</label>
+                <input type="text" id="cfg-vision-baseurl" class="field-input" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+
+                <label class="field-label">视觉模型名称</label>
+                <input type="text" id="cfg-vision-model" class="field-input" placeholder="qwen-vl-max" />
+              </div>
+            </div>
           </div>
 
           <hr class="divider" />
+          <div class="section-subtitle" style="margin-bottom:6px;">🔬 学术下载、影响因子与翻译设置</div>
 
-          <label class="inline-toggle">
-            <input type="checkbox" id="cfg-enable-vision" />
-            <span><strong>可选进阶：启用多模态视觉模型直接看图</strong>（不勾选时默认采用“高清图展示 + 完整图注与正文实验段深度联读”，单用 DeepSeek 即可完美运行）</span>
-          </label>
+          <label class="field-label">Sci-Hub 下载镜像（支持下拉快选或自定义域名）</label>
+          <input type="text" id="cfg-scihub-mirror" class="field-input" placeholder="https://sci-hub.se" />
+          <div id="cfg-scihub-chips" class="chip-row mt-6"></div>
 
-          <div id="vision-extra-fields" class="vision-box hidden">
-            <label class="field-label">视觉接口来源</label>
-            <select id="cfg-vision-provider" class="field-input">
-              <option value="same">直接复用上方主模型（适合主模型已是 Qwen-VL / Gemini / GPT-4o）</option>
-              <option value="qwen_vl">阿里云百炼 Qwen-VL (OpenAI 兼容)</option>
-              <option value="gemini">Google Gemini 原生多模态</option>
-              <option value="openai_compat">其他 OpenAI 兼容视觉接口</option>
-            </select>
+          <label class="field-label mt-6">默认翻译目标语种（42 种全球主流语言）</label>
+          <select id="cfg-trans-lang" class="field-input"></select>
 
-            <div id="vision-custom-inputs">
-              <label class="field-label">视觉模型 API Key（留空则复用上方主 Key）</label>
-              <input type="password" id="cfg-vision-apikey" class="field-input" placeholder="sk-... 或 AIza..." />
+          <label class="field-label mt-6">可选：EasyScholar SecretKey（留空也能查内置表与 OpenAlex 2yr-IF）</label>
+          <input type="password" id="cfg-easyscholar-key" class="field-input" placeholder="填写后可自动拉取官方最新中科院分区与精确 JCR IF" autocomplete="off" />
 
-              <label class="field-label">视觉模型 Base URL</label>
-              <input type="text" id="cfg-vision-baseurl" class="field-input" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+          <hr class="divider" />
+          <div class="settings-extra-card">
+            <div class="section-subtitle" style="margin-bottom:4px;">🧹 本地缓存管理（已解除 Chrome 10MB 限制）</div>
+            <div class="settings-extra-row">
+              <span id="cache-usage-text" class="field-help" style="margin:0;">正在统计本地缓存占用...</span>
+              <button type="button" id="btn-clear-all-ai-cache" class="ghost-btn btn-xs" style="color:#dc2626;">🗑️ 清空 AI 缓存</button>
+            </div>
+            <div class="field-help" style="margin-top:4px;">注：仅清理 AI 生成缓存与临时图，<b>你的个人划线备注、收藏夹和设置 100% 保留</b>。</div>
+          </div>
 
-              <label class="field-label">视觉模型名称</label>
-              <input type="text" id="cfg-vision-model" class="field-input" placeholder="qwen-vl-max" />
+          <div class="settings-extra-card mt-8">
+            <div class="section-subtitle" style="margin-bottom:6px;">👑 会员续费 &amp; 💬 反馈建议</div>
+            <div class="btn-row" style="flex-wrap:wrap;gap:6px;">
+              <button type="button" id="btn-open-renewal" class="primary-btn btn-xs">👑 立即续费 / 获取授权码 ↗</button>
+              <button type="button" id="btn-jump-license" class="secondary-btn btn-xs">🔑 输入授权码</button>
+              <button type="button" id="btn-open-feedback" class="secondary-btn btn-xs">🐛 反馈 Bug / 建议 ↗</button>
+              <button type="button" id="btn-copy-contact" class="ghost-btn btn-xs">📧 复制联系方式</button>
             </div>
           </div>
 
@@ -190,6 +642,6 @@
       </div>
     </div>
   </div>
-  <script src="sidepanel.js"></script>
+  <script type="module" src="sidepanel.js"></script>
 </body>
 </html>
